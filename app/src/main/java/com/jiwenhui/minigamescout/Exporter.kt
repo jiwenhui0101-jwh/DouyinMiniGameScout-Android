@@ -140,14 +140,14 @@ object Exporter {
         var manifestWritten = false
         if (safeOutputDir) {
             val writeScript = """
-                OUT="\$1"
-                JSON="\$2"
-                [ -d "\\$OUT" ] || exit 3
-                TMP="\\$OUT/.manifest.json.tmp"
-                printf '%s' "\\$JSON" > "\\$TMP" || exit 4
-                mv "\\$TMP" "\\$OUT/manifest.json" || exit 5
-                test -s "\\$OUT/manifest.json" || exit 6
-                printf 'MANIFEST_OK|%s\n' "\\$OUT/manifest.json"
+                OUT="${'$'}1"
+                JSON="${'$'}2"
+                [ -d "${'$'}OUT" ] || exit 3
+                TMP="${'$'}OUT/.manifest.json.tmp"
+                printf '%s' "${'$'}JSON" > "${'$'}TMP" || exit 4
+                mv "${'$'}TMP" "${'$'}OUT/manifest.json" || exit 5
+                test -s "${'$'}OUT/manifest.json" || exit 6
+                printf 'MANIFEST_OK|%s\n' "${'$'}OUT/manifest.json"
             """.trimIndent()
             val writeManifest = RootShell.runScript(
                 writeScript,
