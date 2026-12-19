@@ -80,6 +80,7 @@ public class MainActivity extends Activity {
     private Button stopButton;
     private volatile boolean running = false;
     private volatile boolean exportRequested = false;
+    private volatile boolean forceCaptureMode = false;
     private Thread monitorThread;
 
     @Override
@@ -131,6 +132,10 @@ public class MainActivity extends Activity {
         stopButton.setEnabled(false);
         root.addView(stopButton, new LinearLayout.LayoutParams(-1, -2));
 
+        Button manualButton = new Button(this);
+        manualButton.setText("手动模式（自动识别失败时使用）");
+        root.addView(manualButton, new LinearLayout.LayoutParams(-1, -2));
+
         Button rootButton = new Button(this);
         rootButton.setText("检查 Root 授权");
         root.addView(rootButton, new LinearLayout.LayoutParams(-1, -2));
@@ -163,6 +168,7 @@ public class MainActivity extends Activity {
         setContentView(root);
 
         startButton.setOnClickListener(v -> startMonitoring());
+        manualButton.setOnClickListener(v -> beginManualCapture());
         stopButton.setOnClickListener(v -> stopAndExport());
         rootButton.setOnClickListener(v -> checkRootButton());
     }
@@ -190,6 +196,12 @@ public class MainActivity extends Activity {
         setStatus("状态：正在检查 Root 并寻找缓存目录…");
         monitorThread = new Thread(this::monitorLoop, "MiniGameScout-Monitor");
         monitorThread.start();
+    }
+
+    private void beginManualCapture() {
+        forceCaptureMode = true;
+        if (!running) startMonitoring();
+        appendLog("手动捕获模式已开启：监测到的候选缓存变化会在停止时导出。");
     }
 
     private void stopAndExport() {
@@ -246,7 +258,7 @@ public class MainActivity extends Activity {
                     if (old == null || !old.equals(entry.getValue())) delta.put(entry.getKey(), entry.getValue());
                 }
 
-                if (detection.active) {
+                if (detection.active || forceCaptureMode) {
                     lastActive = now;
                     if (!sessionActive) {
                         sessionActive = true;
@@ -297,6 +309,7 @@ public class MainActivity extends Activity {
         } finally {
             running = false;
             exportRequested = false;
+            forceCaptureMode = false;
             mainHandler.post(() -> {
                 startButton.setEnabled(true);
                 stopButton.setEnabled(false);
