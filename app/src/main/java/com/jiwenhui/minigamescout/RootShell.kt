@@ -33,8 +33,15 @@ object RootShell {
      * Then enumerate every PATH directory. Keep shell wrappers as last-resort
      * compatibility fallbacks. Every candidate still has to return UID 0.
      */
-    private fun launchStrategies(command: String): List<Launch> {
-        val quotedCommand = shellQuote(command)
+    /**
+     * Stable strategy names are reused for the read-only probe and real command.
+     * current: ordinary su -c; ksu-mount-master: KernelSU Next -M;
+     * nsenter-pid1: execute in PID 1's mount namespace.
+     */
+    private fun launchStrategies(
+        command: String,
+        includeNamespaceModes: Boolean = true
+    ): List<Launch> {
         val absolutePaths = listOf(
             "/system/bin/su",
             "/system/xbin/su",
@@ -47,8 +54,33 @@ object RootShell {
             .split(File.pathSeparatorChar)
             .filter { it.isNotBlank() }
             .map { File(it, "su").absolutePath }
-        val direct = (absolutePaths + pathEntries).distinct().map { path ->
+        val result = mutableListOf<Launch>()
+
+        fun addCandidate(label: String, suPath: String, wrapper: Boolean) {
+            val modes = mutableListOf<Pair<String, List<String>>>()
+            modes += "current" to listOf("-c", command)
+            if (includeNamespaceModes) {
+                modes += "ksu-mount-master" to listOf("-M", "-c", command)
+                val nsenterCommand =
+                    "nsenter -t 1 -m -- /system/bin/sh -c " + shellQuote(command)
+                modes += "nsenter-pid1" to listOf("-c", nsenterCommand)
+            }
+            for ((mode, args) in modes) {
+                val argv = if (wrapper) {
+                    val execCommand = "exec " + shellQuote(suPath) + " " +
+                        args.joinToString(" ") { shellQuote(it) }
+                    listOf("/system/bin/sh", "-c", execCommand)
+                } else {
+                    listOf(suPath) + args
+                }
+                result += Launch("$label [$mode]", argv)
+            }
+        }
+
+        val paths = (listOf("su") + absolutePaths + pathEntries).distinct()
+        for (path in paths) {
             val label = when (path) {
+                "su" -> "PATH su command"
                 "/system/bin/su" -> "historical /system/bin/su"
                 "/system/xbin/su" -> "historical /system/xbin/su"
                 "/sbin/su" -> "historical /sbin/su"
@@ -57,15 +89,12 @@ object RootShell {
                 "/data/adb/ksu/bin/su" -> "historical /data/adb/ksu/bin/su"
                 else -> "PATH candidate $path"
             }
-            Launch(label, listOf(path, "-c", command))
+            addCandidate(label, path, wrapper = false)
         }
-        return listOf(Launch("PATH su command", listOf("su", "-c", command))) +
-            direct +
-            listOf(
-                Launch("shell wrapper -> PATH su", listOf("/system/bin/sh", "-c", "exec su -c $quotedCommand")),
-                Launch("shell wrapper -> KernelSU private su", listOf("/system/bin/sh", "-c", "exec /data/adb/ksu/bin/su -c $quotedCommand")),
-                Launch("shell wrapper -> /system/bin/su", listOf("/system/bin/sh", "-c", "exec /system/bin/su -c $quotedCommand"))
-            )
+        for (path in listOf("su", "/data/adb/ksu/bin/su", "/system/bin/su")) {
+            addCandidate("shell wrapper -> $path", path, wrapper = true)
+        }
+        return result.distinctBy { it.name }
     }
 
     private fun logSuPathDiagnostics() {
@@ -96,7 +125,7 @@ object RootShell {
 
     private fun resolveRootStrategy(timeoutMs: Long = Config.CMD_TIMEOUT_MS): Launch? {
         logSuPathDiagnostics()
-        val candidates = launchStrategies("id")
+        val candidates = launchStrategies("id", includeNamespaceModes = false)
         val preferred = selectedStrategy?.let { name -> candidates.firstOrNull { it.name == name } }
         val ordered = (listOfNotNull(preferred) + candidates).distinctBy { it.name }
 
@@ -122,35 +151,91 @@ object RootShell {
         return null
     }
 
+    /**
+     * Probe files/bdp rather than launchcache: Douyin may create launchcache
+     * only after the first mini-game starts.
+     */
+    private fun targetAccessProbe(): String {
+        val dir = shellQuote(Config.BDP_DIR)
+        return """
+            id
+            if [ -d $dir ] && [ -r $dir ] && [ -x $dir ] &&
+               ls -la $dir >/dev/null 2>&1; then
+                echo __SCOUT_BDP_ACCESS_OK__
+            else
+                echo __SCOUT_BDP_ACCESS_FAILED__
+            fi
+        """.trimIndent()
+    }
+
+    private fun resolveTargetStrategy(
+        timeoutMs: Long = Config.CMD_TIMEOUT_MS
+    ): Launch? {
+        val candidates = launchStrategies(targetAccessProbe())
+        val preferred = selectedStrategy?.let { name ->
+            candidates.firstOrNull { it.name == name }
+        }
+        val ordered = (listOfNotNull(preferred) + candidates).distinctBy { it.name }
+
+        for (candidate in ordered) {
+            val result = executeCandidate(candidate, null, timeoutMs)
+            val uidZero = isUidZero(result)
+            val accessible = result.stdout.contains("__SCOUT_BDP_ACCESS_OK__")
+            Logger.log(
+                "BDP 策略探测 [\${candidate.name}] => exit=\${result.exitCode}, " +
+                    "timedOut=\${result.timedOut}, uid0=$uidZero, accessible=$accessible, " +
+                    "stdout=\${result.stdout.trim().take(180)}, " +
+                    "stderr=\${result.stderr.trim().take(180)}"
+            )
+            if (uidZero && accessible) {
+                selectedStrategy = candidate.name
+                Logger.log("Root UID 0 与 BDP 目录访问均已确认，采用：\${candidate.name}")
+                return candidate
+            }
+        }
+        Logger.log(
+            "Root UID 0 或 BDP 目录访问未通过；已尝试当前 namespace、" +
+                "KernelSU -M 和 nsenter PID 1 namespace。"
+        )
+        return null
+    }
+
     fun checkRoot(timeoutMs: Long = Config.CMD_TIMEOUT_MS): RootResult =
         run("id", timeoutMs)
 
-    fun run(command: String, timeoutMs: Long = Config.CMD_TIMEOUT_MS): RootResult {
-        val chosen = resolveRootStrategy(timeoutMs) ?: return RootResult(
-            126,
+    fun run(
+        command: String,
+        timeoutMs: Long = Config.CMD_TIMEOUT_MS,
+        requireDouyinBdp: Boolean = false
+    ): RootResult {
+        val chosen = if (requireDouyinBdp) {
+            resolveTargetStrategy(timeoutMs)
+        } else {
+            resolveRootStrategy(timeoutMs)
+        } ?: return RootResult(
+            if (requireDouyinBdp) 78 else 126,
             "",
-            "所有兼容 su 入口均未通过 UID 0 验证；详见逐入口诊断日志。",
+            if (requireDouyinBdp) {
+                "UID 0 或 BDP 目录访问验证失败；当前命名空间策略均未通过探测。"
+            } else {
+                "所有兼容 su 入口均未通过 UID 0 验证；详见逐入口诊断日志。"
+            },
             false
         )
-
-        val actual = launchStrategies(command).firstOrNull { it.name == chosen.name }
-            ?: return RootResult(127, "", "Root 入口配置丢失：${chosen.name}", false)
-
-        val result = executeCandidate(actual, null, timeoutMs)
-        if (result.exitCode == 127 ||
-            result.stderr.contains("not found", ignoreCase = true) ||
-            result.stderr.contains("inaccessible", ignoreCase = true) ||
-            result.stderr.contains("permission denied", ignoreCase = true)
-        ) {
-            selectedStrategy = null
-        }
-        return result
+        val actual = launchStrategies(
+            command,
+            includeNamespaceModes = requireDouyinBdp
+        ).firstOrNull { it.name == chosen.name }
+            ?: return RootResult(127, "", "Root 入口配置丢失：\${chosen.name}", false)
+        // A file permission error must not invalidate an already verified su entry.
+        return executeCandidate(actual, null, timeoutMs)
     }
 
     fun runScript(
         script: String,
         args: List<String>,
-        timeoutMs: Long = Config.CMD_TIMEOUT_MS
+        timeoutMs: Long = Config.CMD_TIMEOUT_MS,
+        requireDouyinBdp: Boolean = false
     ): RootResult {
         val shellArgs = args.joinToString(" ") { shellQuote(it) }
         val command = if (shellArgs.isBlank()) {
@@ -158,14 +243,26 @@ object RootShell {
         } else {
             "/system/bin/sh -s -- " + shellArgs
         }
-        val chosen = resolveRootStrategy(timeoutMs) ?: return RootResult(
-            126,
+        val chosen = if (requireDouyinBdp) {
+            resolveTargetStrategy(timeoutMs)
+        } else {
+            resolveRootStrategy(timeoutMs)
+        } ?: return RootResult(
+            if (requireDouyinBdp) 78 else 126,
             "",
-            "所有兼容 su 入口均未通过 UID 0 验证；已取消脚本执行。",
+            if (requireDouyinBdp) {
+                "UID 0 或 BDP 目录访问验证失败；已取消脚本执行。"
+            } else {
+                "所有兼容 su 入口均未通过 UID 0 验证；已取消脚本执行。"
+            },
             false
         )
-        val actual = launchStrategies(command).firstOrNull { it.name == chosen.name }
-            ?: return RootResult(127, "", "Root 入口配置丢失：${chosen.name}", false)
+        val actual = launchStrategies(
+            command,
+            includeNamespaceModes = requireDouyinBdp
+        ).firstOrNull { it.name == chosen.name }
+            ?: return RootResult(127, "", "Root 入口配置丢失：\${chosen.name}", false)
+        // stdin is inherited through su/nsenter; run only after the read-only probe.
         return executeCandidate(actual, script, timeoutMs)
     }
 
@@ -211,7 +308,7 @@ object RootShell {
             if (process?.isAlive == true) process.destroyForcibly()
         }
 
-        Logger.log("Root 探测恢复 0.4.x 历史入口：system、xbin、sbin、debug_ramdisk、vendor、KernelSU 私有目录及完整 PATH；另保留 PATH、system 和 KernelSU 私有 su 的 shell exec wrapper。每个入口必须实际返回 UID 0 才会被采用。")
+        Logger.log("Root 探测包含历史 su 入口、完整 PATH、shell exec wrapper；访问 BDP 时额外尝试 KernelSU -M 与 nsenter -t 1 -m。UID 0 和 BDP 目录访问分别验证。")
         Logger.log("不会创建或复制 su，也不会在 UID 0 验证前扫描或导出抖音目录。")
     }
 
