@@ -13,6 +13,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
+import android.os.Process
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
@@ -57,9 +58,10 @@ class MainActivity : Activity() {
         }
         val history = Logger.readExisting()
         if (history.isNotBlank()) logView.text = history
-        Logger.log("DouyinMiniGameScout 0.5.5 已启动。")
-        Logger.log("统一 RootShell：先检查 su，再用 3 秒轮询与 2 秒去抖监控 launchcache。")
+        Logger.log("DouyinMiniGameScout 0.5.6 已启动。")
+        Logger.log("Root 检测优先使用 /system/bin/su 标准入口；UID 0 未确认时不会执行目录扫描或导出。")
         Logger.log("本工具不申请 INTERNET，不上传缓存；源目录只读，复制到 Download。")
+        Logger.log("当前应用 UID=${Process.myUid()}，Android API=${Build.VERSION.SDK_INT}。")
         renderStatus()
     }
 
@@ -144,33 +146,46 @@ class MainActivity : Activity() {
     private fun requestRoot() {
         rootState = "请求授权中"
         renderStatus()
-        Logger.log("用户点击“请求 Root”，执行 su -c 'id'。")
+        Logger.log("用户点击“请求 Root”，执行标准 Root UID 0 验证。")
+        Logger.log("当前 package=$packageName，UID=${Process.myUid()}。")
 
         Thread({
-            val id = RootShell.run("id", Config.CMD_TIMEOUT_MS)
-            logRootResult("su -c 'id'", id)
+            val id = RootShell.checkRoot(Config.CMD_TIMEOUT_MS)
+            logRootResult("Root UID 0 验证", id)
+            val granted = id.success && Regex("""(?:^|\\s)uid=0(?:\\(|\\s|$)""")
+                .containsMatchIn(id.stdout + "\n" + id.stderr)
+
+            if (!granted) {
+                RootShell.logEnvironmentDiagnostics(Process.myUid(), packageName)
+                Logger.log("Root 未确认：已停止后续 getenforce、launchcache 检查；避免把 Root 探测失败伪装成目录不存在。")
+                runOnUiThread {
+                    rootState = "SU 入口未生效"
+                    renderStatus()
+                    Toast.makeText(
+                        this,
+                        "未获得 Root。请检查 KernelSU 对本应用 UID 的授权和 SU 兼容功能，详细原因已写入日志。",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+                return@Thread
+            }
 
             val selinux = RootShell.run("getenforce", Config.CMD_TIMEOUT_MS)
-            logRootResult("getenforce", selinux)
+            logRootResult("getenforce（Root）", selinux)
 
             val listing = RootShell.run(
                 "ls -ld " + RootShell.shellQuote(Config.LAUNCH_DIR),
                 Config.CMD_TIMEOUT_MS
             )
             logRootResult("ls -ld " + Config.LAUNCH_DIR, listing)
-            if (listing.exitCode != 0 || listing.stdout.contains("No such file")) {
-                Logger.log("launchcache 目录不存在或无法访问：" + Config.LAUNCH_DIR)
+            if (!listing.success) {
+                Logger.log("Root 已通过，但 launchcache 路径当前不存在或不可访问；这与 su 入口故障分开处理。")
             }
 
-            val granted = id.success && id.stdout.contains("uid=0")
             runOnUiThread {
-                rootState = if (granted) "已授权 UID 0" else "未确认 UID 0"
+                rootState = "已授权 UID 0"
                 renderStatus()
-                Toast.makeText(
-                    this,
-                    if (granted) "Root 授权成功" else "Root 尚未通过，请查看 id / getenforce / ls 日志",
-                    Toast.LENGTH_LONG
-                ).show()
+                Toast.makeText(this, "Root 授权成功，UID 0 已验证。", Toast.LENGTH_LONG).show()
             }
         }, "root-request").start()
     }
@@ -235,7 +250,6 @@ class MainActivity : Activity() {
     }
 
     private fun openExportDirectory() {
-        // Let Android's Storage Access Framework grant a genuine folder URI.
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
