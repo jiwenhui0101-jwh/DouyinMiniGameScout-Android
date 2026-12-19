@@ -155,10 +155,12 @@ class MonitorService : Service() {
         val selinux = RootShell.run("getenforce", Config.CMD_TIMEOUT_MS)
         logCommandResult("getenforce（Root）", selinux)
 
-        val directory = RootShell.run("ls -ld " + RootShell.shellQuote(Config.LAUNCH_DIR), Config.CMD_TIMEOUT_MS)
+        val directory = RootShell.run("ls -ld " + RootShell.shellQuote(Config.LAUNCH_DIR), Config.CMD_TIMEOUT_MS, requireDouyinBdp = true)
         logCommandResult("ls -ld " + Config.LAUNCH_DIR, directory)
         if (!directory.success) {
-            Logger.log("Root 已确认，但 launchcache 目录当前不存在或不可访问：" + Config.LAUNCH_DIR)
+            rootState = "Root已授权，BDP不可访问"
+            Logger.log("Root UID 0 已确认，但 BDP 父目录访问探测失败；已停止扫描，避免反复以错误命名空间运行：" + Config.BDP_DIR)
+            return false
         }
         return true
     }
@@ -184,7 +186,7 @@ class MonitorService : Service() {
             "done"
         ).joinToString("\n")
 
-        val result = RootShell.run(command, Config.CMD_TIMEOUT_MS)
+        val result = RootShell.run(command, Config.CMD_TIMEOUT_MS, requireDouyinBdp = true)
         if (!result.success) {
             Logger.log("launchcache 扫描失败：exit=${result.exitCode} timedOut=${result.timedOut} stdout=${result.stdout.trim()} stderr=${result.stderr.trim()}")
             return null
