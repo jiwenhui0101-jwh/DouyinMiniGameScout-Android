@@ -21,35 +21,49 @@ object RootShell {
     fun shellQuote(value: String): String =
         "'" + value.replace("'", "'\\''") + "'"
 
-    private fun launchStrategies(command: String): List<Launch> = listOf(
-        // KernelSU handles this exact path through its SU compatibility hook.
-        Launch("KernelSU /system/bin/su", listOf("/system/bin/su", "-c", command)),
-        // Conventional fallbacks for Magisk/APatch and older configurations.
-        Launch("PATH su", listOf("su", "-c", command)),
-        Launch("legacy /system/xbin/su", listOf("/system/xbin/su", "-c", command)),
-        Launch("legacy /sbin/su", listOf("/sbin/su", "-c", command))
-    )
+    /**
+     * Keep the compatibility paths that worked in earlier builds.
+     * In particular, some KernelSU setups expose su through PATH or require
+     * the shell-wrapper exec path; a direct /system/bin/su exec may return ENOENT.
+     */
+    private fun launchStrategies(command: String): List<Launch> {
+        val quotedCommand = shellQuote(command)
+        return listOf(
+            Launch("PATH su", listOf("su", "-c", command)),
+            Launch("shell wrapper -> PATH su", listOf("/system/bin/sh", "-c", "exec su -c $quotedCommand")),
+            Launch("KernelSU /system/bin/su", listOf("/system/bin/su", "-c", command)),
+            Launch("shell wrapper -> /system/bin/su", listOf("/system/bin/sh", "-c", "exec /system/bin/su -c $quotedCommand")),
+            Launch("legacy /system/xbin/su", listOf("/system/xbin/su", "-c", command)),
+            Launch("legacy /sbin/su", listOf("/sbin/su", "-c", command))
+        )
+    }
 
     private fun isUidZero(result: RootResult): Boolean {
         if (!result.success) return false
-        return Regex("""(?:^|\s)uid=0(?:\(|\s|$)""")
-            .containsMatchIn(result.stdout + "\n" + result.stderr)
+        return Regex("""(?:^|\\s)uid=0(?:\\(|\\s|$)""")
+            .containsMatchIn(result.stdout + "\\n" + result.stderr)
     }
 
-    private fun resolveRootStrategy(): Launch? {
+    private fun resolveRootStrategy(timeoutMs: Long = Config.CMD_TIMEOUT_MS): Launch? {
         val candidates = launchStrategies("id")
         val preferred = selectedStrategy?.let { name -> candidates.firstOrNull { it.name == name } }
         val ordered = (listOfNotNull(preferred) + candidates).distinctBy { it.name }
 
         for (candidate in ordered) {
-            val result = executeCandidate(candidate, null, Config.CMD_TIMEOUT_MS)
-            val output = (result.stdout + " " + result.stderr).trim().take(220)
-            Logger.log("Root 探测 [" + candidate.name + "] => exit=" + result.exitCode +
-                ", timedOut=" + result.timedOut + ", output=" + output)
+            val result = executeCandidate(candidate, null, timeoutMs)
+            val output = (result.stdout + " " + result.stderr).trim().take(260)
+            Logger.log(
+                "Root 探测 [${candidate.name}] => exit=${result.exitCode}, " +
+                    "timedOut=${result.timedOut}, stdout=${result.stdout.trim().take(140)}, " +
+                    "stderr=${result.stderr.trim().take(140)}"
+            )
             if (isUidZero(result)) {
                 selectedStrategy = candidate.name
-                Logger.log("Root 已确认 UID 0，采用入口：" + candidate.name)
+                Logger.log("Root 已确认 UID 0，采用入口：${candidate.name}")
                 return candidate
+            }
+            if (output.isNotBlank()) {
+                Logger.log("Root 入口未通过 UID 0 验证 [${candidate.name}]：$output")
             }
         }
 
@@ -61,19 +75,21 @@ object RootShell {
         run("id", timeoutMs)
 
     fun run(command: String, timeoutMs: Long = Config.CMD_TIMEOUT_MS): RootResult {
-        val chosen = resolveRootStrategy() ?: return RootResult(
+        val chosen = resolveRootStrategy(timeoutMs) ?: return RootResult(
             126,
             "",
-            "没有任何 su 入口通过 UID 0 验证。请检查 KernelSU 对本应用 UID 的授权和 SU 兼容拦截是否生效。",
+            "所有兼容 su 入口均未通过 UID 0 验证；详见逐入口诊断日志。",
             false
         )
 
         val actual = launchStrategies(command).firstOrNull { it.name == chosen.name }
-            ?: return RootResult(127, "", "Root 入口配置丢失：" + chosen.name, false)
+            ?: return RootResult(127, "", "Root 入口配置丢失：${chosen.name}", false)
 
         val result = executeCandidate(actual, null, timeoutMs)
-        if (result.exitCode == 127 || result.stderr.contains("not found", ignoreCase = true) ||
-            result.stderr.contains("inaccessible", ignoreCase = true)
+        if (result.exitCode == 127 ||
+            result.stderr.contains("not found", ignoreCase = true) ||
+            result.stderr.contains("inaccessible", ignoreCase = true) ||
+            result.stderr.contains("permission denied", ignoreCase = true)
         ) {
             selectedStrategy = null
         }
@@ -91,25 +107,25 @@ object RootShell {
         } else {
             "/system/bin/sh -s -- " + shellArgs
         }
-        val chosen = resolveRootStrategy() ?: return RootResult(
+        val chosen = resolveRootStrategy(timeoutMs) ?: return RootResult(
             126,
             "",
-            "没有任何 su 入口通过 UID 0 验证；已取消脚本执行。",
+            "所有兼容 su 入口均未通过 UID 0 验证；已取消脚本执行。",
             false
         )
         val actual = launchStrategies(command).firstOrNull { it.name == chosen.name }
-            ?: return RootResult(127, "", "Root 入口配置丢失：" + chosen.name, false)
+            ?: return RootResult(127, "", "Root 入口配置丢失：${chosen.name}", false)
         return executeCandidate(actual, script, timeoutMs)
     }
 
     /**
-     * Runs read-only diagnostics as the app's normal UID. This is never
-     * treated as a root check and does not access Douyin's private cache.
+     * Read-only diagnostics under the app UID. These results are never
+     * interpreted as Root and do not inspect Douyin's private cache.
      */
     fun logEnvironmentDiagnostics(appUid: Int, packageName: String) {
         Logger.log("Root 环境诊断（以下命令以应用普通 UID 运行，不代表 Root）：")
-        Logger.log("应用 package=" + packageName + "，UID=" + appUid)
-        Logger.log("环境：PATH=" + (System.getenv("PATH") ?: "(empty)"))
+        Logger.log("应用 package=$packageName，UID=$appUid")
+        Logger.log("环境：PATH=${System.getenv("PATH") ?: "(empty)"}")
 
         val script = """
             echo "shell_id=$(id 2>&1)"
@@ -128,7 +144,7 @@ object RootShell {
             val reader = Thread({
                 try {
                     val output = started.inputStream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
-                    output.lineSequence().filter { it.isNotBlank() }.forEach { Logger.log("环境：" + it) }
+                    output.lineSequence().filter { it.isNotBlank() }.forEach { Logger.log("环境：$it") }
                 } catch (_: Exception) {
                 }
             }, "scout-root-env").apply { isDaemon = true }
@@ -144,8 +160,8 @@ object RootShell {
             if (process?.isAlive == true) process.destroyForcibly()
         }
 
-        Logger.log("KernelSU 说明：/system/bin/su 通常由内核兼容层虚拟拦截，不要求磁盘上存在真实 su 文件；不要手动创建或复制 su。")
-        Logger.log("若该入口返回 ENOENT/not found，请在 KernelSU 管理器核对本应用 UID 授权、SU 兼容功能状态及 KernelSU 内核模块是否正常加载。")
+        Logger.log("Root 兼容探测顺序：PATH su、shell wrapper、/system/bin/su、legacy su；每个入口必须实际返回 UID 0 才会被采用。")
+        Logger.log("不会创建或复制 su，也不会在 UID 0 验证前扫描或导出抖音目录。")
     }
 
     private fun executeCandidate(
@@ -219,7 +235,7 @@ object RootShell {
             -1
         }
         if (timedOut) {
-            Logger.log("Root 命令超时（" + timeoutMs + "ms），已终止：" + candidate.name)
+            Logger.log("Root 命令超时（${timeoutMs}ms），已终止：${candidate.name}")
         }
         return RootResult(exitCode, stdout, stderr, timedOut)
     }
