@@ -156,7 +156,7 @@ class MonitorService : Service() {
         logCommandResult("getenforce（Root）", selinux)
 
         val directory = RootShell.run("ls -ld " + RootShell.shellQuote(Config.BDP_DIR), Config.CMD_TIMEOUT_MS, requireDouyinBdp = true)
-        logCommandResult("ls -ld " + Config.LAUNCH_DIR, directory)
+        logCommandResult("ls -ld " + Config.BDP_DIR, directory)
         if (!directory.success) {
             rootState = "Root已授权，BDP不可访问"
             Logger.log("Root UID 0 已确认，但 BDP 父目录访问探测失败；已停止扫描，避免反复以错误命名空间运行：" + Config.BDP_DIR)
