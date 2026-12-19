@@ -111,7 +111,122 @@ object RootShell {
         val script = """
             echo "shell_id=$(id 2>&1)"
             echo "sdk=$(getprop ro.build.version.sdk 2>/dev/null)"
-            echo "PATH=$PATH"
+            echo "PATH=${'
+            echo "path_su=$(command -v su 2>/dev/null || echo MISSING)"
+            echo "system_su_exec=$([ -x /system/bin/su ] && echo yes || echo no-or-virtual)"
+            echo "ksud_exec=$([ -x /data/adb/ksud ] && echo yes || echo hidden-or-unavailable)"
+        """.trimIndent()
+
+        var process: Process? = null
+        try {
+            val started = ProcessBuilder("/system/bin/sh", "-c", script)
+                .redirectErrorStream(true)
+                .start()
+            process = started
+            val reader = Thread({
+                try {
+                    val output = started.inputStream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
+                    output.lineSequence().filter { it.isNotBlank() }.forEach { Logger.log("环境：$it") }
+                } catch (_: Exception) {
+                }
+            }, "scout-root-env").apply { isDaemon = true }
+            reader.start()
+            if (!started.waitFor(3, TimeUnit.SECONDS)) {
+                started.destroyForcibly()
+                Logger.log("普通权限环境诊断超时。")
+            }
+            reader.join(1_000L)
+        } catch (error: Exception) {
+            Logger.log("普通权限环境诊断失败：" + (error.message ?: error.javaClass.simpleName))
+        } finally {
+            if (process?.isAlive == true) process.destroyForcibly()
+        }
+        Logger.log("KernelSU 说明：/system/bin/su 通常由内核兼容层虚拟拦截，不要求磁盘上存在真实 su 文件；不要手动创建或复制 su。")
+        Logger.log("若该入口返回 ENOENT/not found，请在 KernelSU 管理器核对本应用 UID 授权、SU 兼容功能状态及 KernelSU 内核模块是否正常加载。")
+    }
+
+    private fun executeCandidate(
+        candidate: Launch,
+        stdinText: String?,
+        timeoutMs: Long
+    ): RootResult {
+        val process = try {
+            ProcessBuilder(candidate.argv).redirectErrorStream(false).start()
+        } catch (error: Exception) {
+            return RootResult(
+                127,
+                "",
+                (error.message ?: error.javaClass.simpleName),
+                false
+            )
+        }
+
+        val stdoutBytes = ByteArrayOutputStream()
+        val stderrBytes = ByteArrayOutputStream()
+        val stdoutThread = Thread({
+            try {
+                process.inputStream.use { it.copyTo(stdoutBytes) }
+            } catch (_: Exception) {
+            }
+        }, "scout-root-stdout").apply { isDaemon = true }
+        val stderrThread = Thread({
+            try {
+                process.errorStream.use { it.copyTo(stderrBytes) }
+            } catch (_: Exception) {
+            }
+        }, "scout-root-stderr").apply { isDaemon = true }
+
+        stdoutThread.start()
+        stderrThread.start()
+
+        try {
+            process.outputStream.use { output ->
+                if (stdinText != null) {
+                    output.write(stdinText.toByteArray(StandardCharsets.UTF_8))
+                    output.flush()
+                }
+            }
+        } catch (error: Exception) {
+            Logger.log("RootShell 写入脚本 stdin 失败：" + (error.message ?: error.javaClass.simpleName))
+        }
+
+        var timedOut = false
+        try {
+            if (!process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) {
+                timedOut = true
+                process.destroy()
+                if (!process.waitFor(400, TimeUnit.MILLISECONDS)) {
+                    process.destroyForcibly()
+                    process.waitFor(1, TimeUnit.SECONDS)
+                }
+            }
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            timedOut = true
+            process.destroyForcibly()
+        }
+
+        try {
+            stdoutThread.join(1_000L)
+            stderrThread.join(1_000L)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+
+        val stdout = stdoutBytes.toString("UTF-8")
+        val stderr = stderrBytes.toString("UTF-8")
+        val exitCode = if (timedOut) -1 else try {
+            process.exitValue()
+        } catch (_: IllegalThreadStateException) {
+            -1
+        }
+        if (timedOut) {
+            Logger.log("Root 命令超时（${timeoutMs}ms），已终止：${candidate.name}")
+        }
+        return RootResult(exitCode, stdout, stderr, timedOut)
+    }
+}
+}PATH"
             echo "path_su=$(command -v su 2>/dev/null || echo MISSING)"
             echo "system_su_exec=$([ -x /system/bin/su ] && echo yes || echo no-or-virtual)"
             echo "ksud_exec=$([ -x /data/adb/ksud ] && echo yes || echo hidden-or-unavailable)"
