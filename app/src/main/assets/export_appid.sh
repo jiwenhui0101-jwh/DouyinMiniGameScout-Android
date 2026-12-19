@@ -7,14 +7,14 @@ FILES="$BASE/files"
 
 case "$APPID" in
     ""|*[!A-Za-z0-9_]*)
-        printf 'ERROR|invalid AppID parameter\\n'
+        printf 'ERROR|invalid AppID parameter\n'
         exit 2
         ;;
 esac
 
 LAUNCH="$FILES/bdp/launchcache/appid_$APPID"
 if [ ! -d "$LAUNCH" ]; then
-    printf 'ERROR|launchcache source missing: %s\\n' "$LAUNCH"
+    printf 'ERROR|launchcache source missing: %s\n' "$LAUNCH"
     exit 3
 fi
 
@@ -35,12 +35,12 @@ for download_dir in /sdcard/Download /storage/emulated/0/Download /data/media/0/
 done
 
 if [ -z "$OUT" ]; then
-    printf 'ERROR|cannot create output directory in all fallback locations\\n'
+    printf 'ERROR|cannot create output directory in all fallback locations\n'
     exit 20
 fi
 
-printf 'OUTPUT|%s\\n' "$OUT"
-printf 'SOURCE_MTIME|%s\\n' "$MTIME"
+printf 'OUTPUT|%s\n' "$OUT"
+printf 'SOURCE_MTIME|%s\n' "$MTIME"
 ERROR_COUNT=0
 COPY_ROOTS="$OUT/_sources"
 
@@ -48,14 +48,14 @@ copy_named() {
     label="$1"
     source_path="$2"
     if [ -e "$source_path" ]; then
-        printf 'PATH|%s|1\\n' "$source_path"
+        printf 'PATH|%s|1\n' "$source_path"
         mkdir -p "$COPY_ROOTS/$label" 2>>"$OUT/_copy.err"
         cp -a "$source_path" "$COPY_ROOTS/$label/" 2>>"$OUT/_copy.err" || {
-            printf 'ERROR|copy failed: %s\\n' "$source_path"
+            printf 'ERROR|copy failed: %s\n' "$source_path"
             ERROR_COUNT=$((ERROR_COUNT + 1))
         }
     else
-        printf 'PATH|%s|0\\n' "$source_path"
+        printf 'PATH|%s|0\n' "$source_path"
     fi
 }
 
@@ -79,12 +79,12 @@ for search_root in "$FILES/bdp" "$FILES/StarkContainer"; do
         destination="$COPY_ROOTS/matched/$relative"
         if [ -d "$path" ]; then
             mkdir -p "$destination" 2>>"$OUT/_copy.err"
-            cp -a "$path/." "$destination/" 2>>"$OUT/_copy.err" || printf 'ERROR|matched directory copy failed: %s\\n' "$path"
+            cp -a "$path/." "$destination/" 2>>"$OUT/_copy.err" || printf 'ERROR|matched directory copy failed: %s\n' "$path"
         elif [ -f "$path" ]; then
             mkdir -p "$(dirname "$destination")" 2>>"$OUT/_copy.err"
-            cp -a "$path" "$destination" 2>>"$OUT/_copy.err" || printf 'ERROR|matched file copy failed: %s\\n' "$path"
+            cp -a "$path" "$destination" 2>>"$OUT/_copy.err" || printf 'ERROR|matched file copy failed: %s\n' "$path"
         fi
-        printf 'FIND|%s\\n' "$path"
+        printf 'FIND|%s\n' "$path"
     done
 done
 
@@ -92,16 +92,16 @@ chmod -R a+rX "$OUT" 2>>"$OUT/_copy.err" || true
 
 if [ -s "$OUT/_copy.err" ]; then
     while IFS= read -r error_line; do
-        printf 'COPYERR|%s\\n' "$error_line"
+        printf 'COPYERR|%s\n' "$error_line"
     done < "$OUT/_copy.err"
 fi
 if [ -s "$OUT/_find.err" ]; then
     while IFS= read -r error_line; do
-        printf 'FINDERR|%s\\n' "$error_line"
+        printf 'FINDERR|%s\n' "$error_line"
     done < "$OUT/_find.err"
 fi
 
-printf 'DONE|%s\\n' "$OUT"
+printf 'DONE|%s\n' "$OUT"
 if [ -s "$OUT/_copy.err" ]; then
     exit 21
 fi
