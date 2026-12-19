@@ -275,7 +275,7 @@ public class MainActivity extends Activity {
                             }
                         }
                         appendLog("近期缓存兜底：纳入最近30天内小游戏/WebView相关文件 " + warmCount + " 项；后续继续记录实时变化。");
-                        appendLog("已识别到抖音小游戏运行特征，开始记录缓存变化。")
+                        appendLog("已识别到抖音小游戏运行特征，开始记录缓存变化。");
                         setStatus("状态：已识别小游戏｜正在捕获");
                     }
                     changed.putAll(delta);
