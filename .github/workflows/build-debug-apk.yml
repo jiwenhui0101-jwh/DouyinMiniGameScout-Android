@@ -59,10 +59,10 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: scout-apk-${{ github.run_number }}
-          name: "DouyinMiniGameScout 0.5.2 build ${{ github.run_number }}"
+          name: "DouyinMiniGameScout 0.5.3 build ${{ github.run_number }}"
           body: |
-            DouyinMiniGameScout 0.5.2 debug APK.
-            Root launchcache polling, AppID debounce, local export, no INTERNET permission.
+            DouyinMiniGameScout 0.5.3 debug APK.
+            Corrected launchcache scan, AppID debounce, scoped local export, SAF folder picker, no INTERNET permission.
           prerelease: true
           make_latest: false
           files: app/build/outputs/apk/debug/app-debug.apk
