@@ -40,8 +40,8 @@ object RootShell {
 
     private fun isUidZero(result: RootResult): Boolean {
         if (!result.success) return false
-        return Regex("""(?:^|\\s)uid=0(?:\\(|\\s|$)""")
-            .containsMatchIn(result.stdout + "\\n" + result.stderr)
+        return Regex("""(?:^|\s)uid=0(?:\(|\s|$)""")
+            .containsMatchIn(result.stdout + "\n" + result.stderr)
     }
 
     private fun resolveRootStrategy(timeoutMs: Long = Config.CMD_TIMEOUT_MS): Launch? {
