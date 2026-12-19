@@ -57,7 +57,7 @@ class MainActivity : Activity() {
         }
         val history = Logger.readExisting()
         if (history.isNotBlank()) logView.text = history
-        Logger.log("DouyinMiniGameScout 0.5.1 已启动。")
+        Logger.log("DouyinMiniGameScout 0.5.2 已启动。")
         Logger.log("统一 RootShell：先检查 su，再用 1.5 秒轮询与 2 秒去抖监控 launchcache。")
         Logger.log("本工具不申请 INTERNET，不上传缓存；源目录只读，复制到 Download。")
         renderStatus()
@@ -235,18 +235,33 @@ class MainActivity : Activity() {
     }
 
     private fun openExportDirectory() {
-        val uri = Uri.parse(
-            "content://com.android.externalstorage.documents/document/primary%3ADownload%2FDouyinMiniGameCache"
-        )
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "vnd.android.document/directory")
+        // Let Android's Storage Access Framework grant a genuine folder URI.
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
         }
         try {
-            startActivity(intent)
+            startActivityForResult(intent, REQUEST_EXPORT_DIRECTORY)
         } catch (error: Exception) {
-            Logger.log("无法打开导出目录：" + (error.message ?: error.javaClass.simpleName))
-            Toast.makeText(this, "没有可用的文件管理器处理该目录。", Toast.LENGTH_LONG).show()
+            Logger.log("无法打开系统目录选择器：" + (error.message ?: error.javaClass.simpleName))
+            Toast.makeText(this, "无法打开系统文件夹选择器。", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    @Deprecated("Deprecated in Android API; retained for broad device compatibility")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_EXPORT_DIRECTORY || resultCode != RESULT_OK) return
+        val treeUri = data?.data ?: return
+        try {
+            val flags = data.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            contentResolver.takePersistableUriPermission(treeUri, flags)
+            Logger.log("已获得用户选择的文件夹访问授权：" + treeUri)
+            Toast.makeText(this, "文件夹授权成功。", Toast.LENGTH_LONG).show()
+        } catch (error: Exception) {
+            Logger.log("保存文件夹授权失败：" + (error.message ?: error.javaClass.simpleName))
+            Toast.makeText(this, "文件夹已选择，但授权保存失败。", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -323,5 +338,6 @@ class MainActivity : Activity() {
 
     companion object {
         private const val REQUEST_NOTIFICATIONS = 7001
+        private const val REQUEST_EXPORT_DIRECTORY = 7002
     }
 }
