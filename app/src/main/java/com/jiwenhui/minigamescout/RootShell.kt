@@ -28,7 +28,7 @@ object RootShell {
         val quoted = shellQuote(command)
         val all = listOf(
             Launch("PATH su", listOf("su", "-c", command)),
-            Launch("/system/bin/su (KernelSU compatibility)", listOf("/system/bin/su", "-c", command)),
+            Launch("/system/bin/su", listOf("/system/bin/su", "-c", command)),
             Launch("/system/xbin/su", listOf("/system/xbin/su", "-c", command)),
             Launch("shell wrapper -> su", listOf("/system/bin/sh", "-c", "exec su -c $quoted")),
             Launch("shell wrapper -> /system/bin/su", listOf("/system/bin/sh", "-c", "exec /system/bin/su -c $quoted"))
@@ -37,34 +37,62 @@ object RootShell {
             .distinctBy { it.name }
     }
 
-    private fun execute(command: String, stdinText: String?, timeoutMs: Long): RootResult {
-        val failures = mutableListOf<String>()
-        var activeProcess: Process? = null
-        var chosen: Launch? = null
-
-        for (launch in launchStrategies(command)) {
-            try {
-                activeProcess = ProcessBuilder(launch.argv).redirectErrorStream(false).start()
-                chosen = launch
-                break
-            } catch (error: IOException) {
-                val detail = error.message ?: error.javaClass.simpleName
-                failures += "${launch.name}: $detail"
-                Logger.log("RootShell 启动方式失败 [${launch.name}]：$detail")
-            }
+    // A process starting successfully does not prove that it obtained UID 0.
+    // Verify every candidate so a broken PATH su cannot mask KernelSU's entry.
+    private fun resolveRootStrategy(): Launch? {
+        selectedStrategy?.let { preferred ->
+            launchStrategies("id").firstOrNull { it.name == preferred }?.let { return it }
         }
 
-        if (activeProcess == null || chosen == null) {
-            val message = "所有标准 su 入口均无法启动。未尝试执行 KSU 内部私有二进制；详情：" +
-                failures.joinToString(" | ")
+        for (candidate in launchStrategies("id")) {
+            var process: Process? = null
+            try {
+                process = ProcessBuilder(candidate.argv).redirectErrorStream(true).start()
+                if (!process.waitFor(4, TimeUnit.SECONDS)) {
+                    process.destroy()
+                    if (!process.waitFor(300, TimeUnit.MILLISECONDS)) process.destroyForcibly()
+                    Logger.log("Root 探测入口超时：${candidate.name}")
+                    continue
+                }
+                val output = process.inputStream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }.trim()
+                val rootGranted = process.exitValue() == 0 && Regex("""(?:^|\\s)uid=0(?:\\(|\\s|$)""").containsMatchIn(output)
+                Logger.log("Root 探测 [${candidate.name}] => exit=${process.exitValue()}, output=${output.take(180)}")
+                if (rootGranted) {
+                    selectedStrategy = candidate.name
+                    Logger.log("Root 已确认，采用入口：${candidate.name}")
+                    return candidate
+                }
+            } catch (error: Exception) {
+                val detail = error.message ?: error.javaClass.simpleName
+                Logger.log("Root 探测入口失败 [${candidate.name}]：$detail")
+            } finally {
+                if (process?.isAlive == true) process.destroyForcibly()
+            }
+        }
+        selectedStrategy = null
+        return null
+    }
+
+    private fun execute(command: String, stdinText: String?, timeoutMs: Long): RootResult {
+        val chosen = resolveRootStrategy()
+        if (chosen == null) {
+            val message = "所有 su 入口均未通过 UID 0 验证。请检查 KernelSU 对本应用的授权状态，然后重新点击“请求 Root”。"
+            Logger.log(message)
+            return RootResult(126, "", message, false)
+        }
+
+        val actual = launchStrategies(command).firstOrNull { it.name == chosen.name }
+            ?: return RootResult(127, "", "Root 入口配置丢失：${chosen.name}", false)
+
+        val process = try {
+            ProcessBuilder(actual.argv).redirectErrorStream(false).start()
+        } catch (error: IOException) {
+            selectedStrategy = null
+            val message = "已验证的 Root 入口无法启动 [${chosen.name}]：${error.message}"
             Logger.log(message)
             return RootResult(127, "", message, false)
         }
 
-        selectedStrategy = chosen.name
-        Logger.log("RootShell 使用入口：${chosen.name}")
-
-        val process = activeProcess
         val stdoutBytes = ByteArrayOutputStream()
         val stderrBytes = ByteArrayOutputStream()
         val stdoutThread = Thread({
