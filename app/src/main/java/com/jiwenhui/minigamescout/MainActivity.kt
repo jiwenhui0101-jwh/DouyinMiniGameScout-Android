@@ -160,7 +160,7 @@ class MainActivity : Activity() {
             if (!granted) {
                 RootShell.logEnvironmentDiagnostics(Process.myUid(), packageName)
                 Logger.log("Root 未确认：已停止后续 getenforce、launchcache 检查；避免把 Root 探测失败伪装成目录不存在。")
-                Logger.log("KernelSU 授权机制：不会自动弹出允许/拒绝窗口；请打开管理器，在“超级用户”中主动允许小游戏资源捕获（com.jiwenhui.minigamescout，UID 10618）。")
+                Logger.log("KernelSU 授权机制：不会自动弹出允许/拒绝窗口；请打开管理器，在“超级用户”中主动允许小游戏资源捕获（com.jiwenhui.minigamescout，UID " + Process.myUid() + "）。")
                 runOnUiThread {
                     rootState = "等待 KernelSU 手动授权"
                     renderStatus()
