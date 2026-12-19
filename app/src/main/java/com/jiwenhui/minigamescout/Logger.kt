@@ -46,6 +46,20 @@ object Logger {
         }
     }
 
+    fun clearLogs(onCleared: () -> Unit) {
+        val file = logFile
+        ioExecutor.execute {
+            try {
+                if (file != null) {
+                    file.parentFile?.mkdirs()
+                    file.writeText("", Charsets.UTF_8)
+                }
+            } catch (_: Exception) {
+            }
+            mainHandler.post { onCleared() }
+        }
+    }
+
     fun readExisting(): String = try {
         logFile?.takeIf { it.exists() }?.readText(Charsets.UTF_8) ?: ""
     } catch (_: Exception) {
