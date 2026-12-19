@@ -155,7 +155,7 @@ class MonitorService : Service() {
         val selinux = RootShell.run("getenforce", Config.CMD_TIMEOUT_MS)
         logCommandResult("getenforce（Root）", selinux)
 
-        val directory = RootShell.run("ls -ld " + RootShell.shellQuote(Config.LAUNCH_DIR), Config.CMD_TIMEOUT_MS, requireDouyinBdp = true)
+        val directory = RootShell.run("ls -ld " + RootShell.shellQuote(Config.BDP_DIR), Config.CMD_TIMEOUT_MS, requireDouyinBdp = true)
         logCommandResult("ls -ld " + Config.LAUNCH_DIR, directory)
         if (!directory.success) {
             rootState = "Root已授权，BDP不可访问"
