@@ -5,33 +5,17 @@ import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
 
-data class RootResult(
-    val exitCode: Int,
-    val stdout: String,
-    val stderr: String,
-    val timedOut: Boolean
-) {
+data class RootResult(val exitCode: Int, val stdout: String, val stderr: String, val timedOut: Boolean) {
     val success: Boolean get() = exitCode == 0 && !timedOut
 }
 
 object RootShell {
-    @Volatile private var selectedSu: String? = null
-    private val fallbackPaths = listOf(
-        "/system/bin/su",
-        "/system/xbin/su",
-        "/sbin/su",
-        "/debug_ramdisk/su",
-        "/vendor/bin/su",
-        "/data/adb/ksu/bin/su"
-    )
+    @Volatile private var selectedStrategy: String? = null
+    private data class Launch(val name: String, val argv: List<String>)
 
     fun run(command: String, timeoutMs: Long = Config.CMD_TIMEOUT_MS): RootResult =
         execute(command, null, timeoutMs)
 
-    /**
-     * Script bytes travel through stdin. AppID and other values are positional
-     * shell arguments and are never embedded into the script body.
-     */
     fun runScript(script: String, args: List<String>, timeoutMs: Long = Config.CMD_TIMEOUT_MS): RootResult {
         val command = "/system/bin/sh -s -- " + args.joinToString(" ") { shellQuote(it) }
         return execute(command, script, timeoutMs)
@@ -40,56 +24,60 @@ object RootShell {
     fun shellQuote(value: String): String =
         "'" + value.replace("'", "'\\''") + "'"
 
+    private fun launchStrategies(command: String): List<Launch> {
+        val quoted = shellQuote(command)
+        val all = listOf(
+            Launch("PATH su", listOf("su", "-c", command)),
+            Launch("/system/bin/su (KernelSU compatibility)", listOf("/system/bin/su", "-c", command)),
+            Launch("/system/xbin/su", listOf("/system/xbin/su", "-c", command)),
+            Launch("shell wrapper -> su", listOf("/system/bin/sh", "-c", "exec su -c $quoted")),
+            Launch("shell wrapper -> /system/bin/su", listOf("/system/bin/sh", "-c", "exec /system/bin/su -c $quoted"))
+        )
+        return (listOfNotNull(selectedStrategy?.let { preferred -> all.firstOrNull { it.name == preferred } }) + all)
+            .distinctBy { it.name }
+    }
+
     private fun execute(command: String, stdinText: String?, timeoutMs: Long): RootResult {
-        val candidates = buildList {
-            selectedSu?.let { add(it) }
-            add("su")
-            addAll(fallbackPaths)
-        }.distinct()
+        val failures = mutableListOf<String>()
+        var activeProcess: Process? = null
+        var chosen: Launch? = null
 
-        var process: Process? = null
-        var chosenBinary = ""
-        var lastStartError: IOException? = null
-
-        for (candidate in candidates) {
+        for (launch in launchStrategies(command)) {
             try {
-                process = ProcessBuilder(candidate, "-c", command)
-                    .redirectErrorStream(false)
-                    .start()
-                chosenBinary = candidate
+                activeProcess = ProcessBuilder(launch.argv).redirectErrorStream(false).start()
+                chosen = launch
                 break
             } catch (error: IOException) {
-                lastStartError = error
+                val detail = error.message ?: error.javaClass.simpleName
+                failures += "${launch.name}: $detail"
+                Logger.log("RootShell 启动方式失败 [${launch.name}]：$detail")
             }
         }
 
-        val activeProcess = process
-        if (activeProcess == null) {
-            val message = "无法启动 su。已尝试 PATH 中的 su 及常见绝对路径；最后错误：" +
-                (lastStartError?.message ?: "unknown process start error")
+        if (activeProcess == null || chosen == null) {
+            val message = "所有标准 su 入口均无法启动。未尝试执行 KSU 内部私有二进制；详情：" +
+                failures.joinToString(" | ")
             Logger.log(message)
             return RootResult(127, "", message, false)
         }
 
-        if (selectedSu != chosenBinary) {
-            selectedSu = chosenBinary
-            Logger.log("RootShell 已启动 su：" + chosenBinary)
-        }
+        selectedStrategy = chosen.name
+        Logger.log("RootShell 使用入口：${chosen.name}")
 
+        val process = activeProcess
         val stdoutBytes = ByteArrayOutputStream()
         val stderrBytes = ByteArrayOutputStream()
         val stdoutThread = Thread({
-            try { activeProcess.inputStream.use { it.copyTo(stdoutBytes) } } catch (_: Exception) { }
+            try { process.inputStream.use { it.copyTo(stdoutBytes) } } catch (_: Exception) { }
         }, "scout-root-stdout").apply { isDaemon = true }
         val stderrThread = Thread({
-            try { activeProcess.errorStream.use { it.copyTo(stderrBytes) } } catch (_: Exception) { }
+            try { process.errorStream.use { it.copyTo(stderrBytes) } } catch (_: Exception) { }
         }, "scout-root-stderr").apply { isDaemon = true }
-
         stdoutThread.start()
         stderrThread.start()
 
         try {
-            activeProcess.outputStream.use { output ->
+            process.outputStream.use { output ->
                 if (stdinText != null) {
                     output.write(stdinText.toByteArray(StandardCharsets.UTF_8))
                     output.flush()
@@ -101,18 +89,18 @@ object RootShell {
 
         var timedOut = false
         try {
-            if (!activeProcess.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) {
+            if (!process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) {
                 timedOut = true
-                activeProcess.destroy()
-                if (!activeProcess.waitFor(500, TimeUnit.MILLISECONDS)) {
-                    activeProcess.destroyForcibly()
-                    activeProcess.waitFor(1, TimeUnit.SECONDS)
+                process.destroy()
+                if (!process.waitFor(500, TimeUnit.MILLISECONDS)) {
+                    process.destroyForcibly()
+                    process.waitFor(1, TimeUnit.SECONDS)
                 }
             }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             timedOut = true
-            activeProcess.destroyForcibly()
+            process.destroyForcibly()
         }
 
         try {
@@ -124,15 +112,8 @@ object RootShell {
 
         val stdout = stdoutBytes.toString("UTF-8")
         val stderr = stderrBytes.toString("UTF-8")
-        val exitCode = if (timedOut) -1 else try {
-            activeProcess.exitValue()
-        } catch (_: IllegalThreadStateException) {
-            -1
-        }
-
-        if (timedOut) {
-            Logger.log("RootShell 命令超时（" + timeoutMs + "ms），已终止进程：" + command.take(100))
-        }
+        val exitCode = if (timedOut) -1 else try { process.exitValue() } catch (_: IllegalThreadStateException) { -1 }
+        if (timedOut) Logger.log("RootShell 命令超时（${timeoutMs}ms），已终止进程：${command.take(100)}")
         return RootResult(exitCode, stdout, stderr, timedOut)
     }
 }
