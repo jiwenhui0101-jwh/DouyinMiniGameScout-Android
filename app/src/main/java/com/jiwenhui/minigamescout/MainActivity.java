@@ -51,7 +51,7 @@ public class MainActivity extends Activity {
     private static final String PACKAGE_NAME = "com.ss.android.ugc.aweme";
     private static final String APP_ROOT = "/data/user/0/" + PACKAGE_NAME;
     private static final String EXTERNAL_ROOT = "/storage/emulated/0/Android/data/" + PACKAGE_NAME + "/files";
-    private static final int MAX_CANDIDATE_DIRS = 80;
+    private static final int MAX_CANDIDATE_DIRS = 100;
     private static final int MAX_SNAPSHOT_FILES = 7000;
     private static final int MAX_CAPTURE_FILES = 300;
     private static final long MAX_FILE_BYTES = 50L * 1024L * 1024L;
@@ -60,7 +60,7 @@ public class MainActivity extends Activity {
     private static final long IDLE_FINALIZE_MS = 18000L;
 
     private static final String[] DIR_HINTS = {
-            "cache", "miniapp", "minigame", "game", "bundle", "package", "resource", "download"
+            "cache", "miniapp", "minigame", "game", "bundle", "package", "resource", "download", "webview"
     };
     private static final String[] BLOCKED_PARTS = {
             "shared_prefs", "sharedpreferences", "cookie", "login", "account", "auth",
@@ -88,7 +88,7 @@ public class MainActivity extends Activity {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         buildUi();
-        appendLog("DouyinMiniGameScout 0.3.0 已启动。");
+        appendLog("DouyinMiniGameScout 0.3.1 已启动。");
         appendLog("工作方式：先点“开始自动捕获”，再切到抖音打开小游戏。");
         appendLog("仅在本机读取 Root 可访问的候选缓存目录；不会联网上传。");
         appendLog("提示：首次点击开始时，KernelSU 会弹出 Root 授权，请选择允许。");
@@ -233,10 +233,10 @@ public class MainActivity extends Activity {
             for (int i = 0; i < Math.min(10, dirs.size()); i++) appendLog("目录：" + dirs.get(i));
 
             previous = snapshot(dirs);
-            appendLog("基线扫描完成。现在切换到抖音并打开小游戏。");
+            appendLog("基线扫描完成：当前索引 " + previous.size() + " 个文件。现在切换到抖音并打开小游戏。");
             setStatus("状态：监测中｜等待识别小游戏");
 
-            while (running) {
+            while (running || exportRequested) {
                 long now = System.currentTimeMillis();
                 if (now - lastDirRefresh > 30000L) {
                     List<String> newer = findCandidateDirs();
@@ -264,7 +264,18 @@ public class MainActivity extends Activity {
                         sessionActive = true;
                         startedAt = nowIso();
                         changed.clear();
-                        appendLog("已识别到抖音小游戏运行特征，开始记录缓存变化。");
+                        long warmCutoff = System.currentTimeMillis() / 1000L - TimeUnit.DAYS.toSeconds(30);
+                        String[] warmHints = {"miniapp", "minigame", "game", "bundle", "package", "webview"};
+                        int warmCount = 0;
+                        for (Map.Entry<String, Stamp> entry : current.entrySet()) {
+                            String lowerPath = entry.getKey().toLowerCase(Locale.ROOT);
+                            if (entry.getValue().mtime >= warmCutoff && containsAny(lowerPath, warmHints)) {
+                                changed.put(entry.getKey(), entry.getValue());
+                                warmCount++;
+                            }
+                        }
+                        appendLog("近期缓存兜底：纳入最近30天内小游戏/WebView相关文件 " + warmCount + " 项；后续继续记录实时变化。");
+                        appendLog("已识别到抖音小游戏运行特征，开始记录缓存变化。")
                         setStatus("状态：已识别小游戏｜正在捕获");
                     }
                     changed.putAll(delta);
