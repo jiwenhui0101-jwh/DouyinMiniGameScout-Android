@@ -1,56 +1,73 @@
 # DouyinMiniGameScout-Android
 
-抖音小游戏通用资源巡检与线索检索工具（Android / Termux / Root 可选）
+**抖音小游戏自动缓存采集与彩蛋线索分析工具（Android / Termux / Root）**
 
-当前版本 0.1.0。此版本用于对设备上你明确指定、且有权访问的小游戏资源目录进行本地只读盘点，并从可读文本中寻找隐藏剧情、彩蛋和解锁线索。
+当前开发版：**0.2.0-auto-probe**。
 
-## 功能
-- 生成 manifest.csv：相对路径、文件大小、修改时间、扩展名、SHA-256。
-- 生成 summary.json：文件数量、类型分布和大文件摘要。
-- 使用 clue_finder.py 扫描 JS、JSON、HTML、XML、TXT 等可读文本，输出 clues.csv。
-- 默认仅在本机生成结果，不复制整份游戏资源，不上传扫描结果。
-- 默认跳过 Cookie、登录、账号、Token、支付、钱包和凭据等敏感目录。
+## 目标使用流程
 
-## Android / Termux 安装
+1. 在 Termux 启动自动采集器。
+2. 正常打开抖音里的小游戏并游玩。
+3. 采集器识别抖音小程序/小游戏运行状态，监控相关缓存目录中新建或更新的文件。
+4. 小游戏退出后，采集器自动将本次捕获文件打成 ZIP。
+5. 将 ZIP 发回 ChatGPT，继续分析脚本、文本、资源索引、图片及潜在线索。
+
+## 手机端安装
+
 在 Termux 中执行：
-    pkg update
-    pkg install python git
-    git clone https://github.com/jiwenhui0101-jwh/DouyinMiniGameScout-Android.git
-    cd DouyinMiniGameScout-Android
+```sh
+pkg update
+pkg install python git
+termux-setup-storage
+git clone https://github.com/jiwenhui0101-jwh/DouyinMiniGameScout-Android.git
+cd DouyinMiniGameScout-Android
+```
 
-## 第一步：确定资源目录
-不要扫描整个 /data/data、/data/user 或整个手机存储。先确认某个明确的小游戏资源子目录。下面只是抖音目录候选，不保证不同设备/版本都存在：
-- /data/user/0/com.ss.android.ugc.aweme/app_webview/
-- /data/user/0/com.ss.android.ugc.aweme/cache/
-- /data/user/0/com.ss.android.ugc.aweme/files/
+第一次启动时，在 KernelSU 中允许 Termux 获取 Root 权限。
 
-Root 下可先只列目录来定位：
-    su -c 'find /data/user/0/com.ss.android.ugc.aweme -maxdepth 3 -type d 2>/dev/null | head -n 80'
+## 启动自动采集
 
-请进一步选中目标小游戏对应的具体子目录，不要把整个抖音应用数据目录作为扫描根目录。
+```sh
+python3 auto_capture.py
+```
 
-## 第二步：建立清单
-    python3 scout.py scan "/你确认过的/小游戏/资源目录" --out "$HOME/minigame-scout-output"
+让 Termux 保持运行，再打开抖音小游戏。采集结束后 ZIP 默认保存在：
 
-可选参数：--no-hash 跳过哈希；--max-file-mb 32 跳过超过 32 MB 的文件；--max-files 5000 最多记录 5000 个文件。
+```text
+~/storage/downloads/DouyinMiniGameScout/
+```
 
-## 第三步：检索线索
-    python3 clue_finder.py "/你确认过的/小游戏/文本资源目录" --out "$HOME/minigame-scout-output/clues.csv"
+若没有 Termux 共享存储授权，则保存在 `~/DouyinMiniGameScout/`。
 
-匹配结果只是人工复核线索，不代表一定存在隐藏关卡或彩蛋。
+## 工作方式与限制
 
-## 输出
-    scout-output/
-      manifest.csv
-      summary.json
-      clues.csv
+- 自动识别结合抖音前台 Activity 名称，以及可能出现的 `:miniapp...` / `:minigame...` 子进程。
+- 自动寻找目录名含 cache、miniapp、minigame、game、webview、download、bundle、package 等特征的候选缓存目录，并监控新建/更新文件。
+- 对明确命名为 miniapp/game/bundle/package 的目录，也会尝试带上近期存在的缓存，以覆盖部分热启动场景。
+- 这是基于运行状态和缓存变化的自动探测版，不保证适配抖音所有版本。热启动若完全复用旧缓存、缓存放在未识别目录或运行时 Activity 名称变化，可能漏采。
+- 第一次测试建议完全退出抖音，启动采集器，再打开一个小游戏并玩一段时间，退出后等待 ZIP 生成。
+- 如果没有检测到运行状态或 ZIP 缺少资源，把 Termux 输出内容和 ZIP 内的 `capture_manifest.json` 发回来，再按这台手机的实际进程名、Activity 和缓存位置适配。
 
-## 边界与隐私
-- 工具不会自动发现所有小游戏缓存；抖音不同版本和小游戏可能使用不同目录、格式和加载机制。
-- 不解密受保护资源，不绕过登录/付费校验，不提取账号令牌，也无法还原服务端内容。
-- 加密、压缩或编译文件不会被本工具解码。
-- 不要把扫描结果或游戏资源上传到公开仓库；相对路径也可能暴露设备信息。
-- GitHub Actions 只做源码语法检查和源码 ZIP 打包，不会访问手机或上传本地游戏数据。
+## 采集范围与隐私
+
+- 只从抖音候选缓存/资源目录复制文件，不会上传到 GitHub 或其他服务器。
+- 跳过 Cookie、登录、账号、认证、Token、支付、凭据、会话及常见数据库/日志文件。
+- 不解密受保护资源、不绕过登录或付费校验、不提取账号令牌。
+- 默认限制单文件 80 MB、单次总量 250 MB、最多 3000 个文件，可通过参数调整。
+- 缓存可能含有应用私有信息；分享 ZIP 前请先检查，不要上传到公开仓库。
+
+## 手动分析工具
+
+仍保留已知目录扫描及文本关键词检索：
+```sh
+python3 scout.py scan "/已确认的资源目录" --out "$HOME/minigame-scout-output"
+python3 clue_finder.py "/已确认的文本资源目录" --out "$HOME/minigame-scout-output/clues.csv"
+```
+
+## 云端构建
+
+GitHub Actions 会检查 Python 语法、运行 CLI 帮助测试并生成源码 ZIP；它不会连接手机或访问本地缓存。
 
 ## License
-MIT，详见 LICENSE。
+
+MIT，详见 `LICENSE`。
