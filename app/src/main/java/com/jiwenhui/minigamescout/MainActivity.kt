@@ -58,8 +58,9 @@ class MainActivity : Activity() {
         }
         val history = Logger.readExisting()
         if (history.isNotBlank()) logView.text = history
-        Logger.log("DouyinMiniGameScout 0.5.6 已启动。")
-        Logger.log("Root 检测优先使用 /system/bin/su 标准入口；UID 0 未确认时不会执行目录扫描或导出。")
+        Logger.log("DouyinMiniGameScout 0.5.7 已启动。")
+        Logger.log("Root 检测优先使用 KernelSU 标准入口；UID 0 未确认时不会执行目录扫描或导出。")
+        Logger.log("KernelSU 默认采用主动授权：不会因本应用调用 su 自动弹出授权框，需在管理器超级用户列表手动允许。")
         Logger.log("本工具不申请 INTERNET，不上传缓存；源目录只读，复制到 Download。")
         Logger.log("当前应用 UID=${Process.myUid()}，Android API=${Build.VERSION.SDK_INT}。")
         renderStatus()
@@ -97,7 +98,8 @@ class MainActivity : Activity() {
         }
         root.addView(statusView, LinearLayout.LayoutParams(-1, -2))
 
-        addButton(root, "请求 Root", ::requestRoot)
+        addButton(root, "检查 Root 授权", ::requestRoot)
+        addButton(root, "打开 KernelSU 管理器（手动授权）", ::openKernelSUManager)
         addButton(root, "开始监控", ::startMonitoring)
         addButton(root, "停止监控", ::stopMonitoring)
         addButton(root, "选择/查看导出目录", ::openExportDirectory)
@@ -158,14 +160,16 @@ class MainActivity : Activity() {
             if (!granted) {
                 RootShell.logEnvironmentDiagnostics(Process.myUid(), packageName)
                 Logger.log("Root 未确认：已停止后续 getenforce、launchcache 检查；避免把 Root 探测失败伪装成目录不存在。")
+                Logger.log("KernelSU 授权机制：不会自动弹出允许/拒绝窗口；请打开管理器，在“超级用户”中主动允许小游戏资源捕获（com.jiwenhui.minigamescout，UID 10618）。")
                 runOnUiThread {
-                    rootState = "SU 入口未生效"
+                    rootState = "等待 KernelSU 手动授权"
                     renderStatus()
                     Toast.makeText(
                         this,
-                        "未获得 Root。请检查 KernelSU 对本应用 UID 的授权和 SU 兼容功能，详细原因已写入日志。",
+                        "KernelSU 不会自动弹授权框，马上打开管理器，请在“超级用户”中允许本应用。",
                         Toast.LENGTH_LONG
                     ).show()
+                    openKernelSUManager()
                 }
                 return@Thread
             }
@@ -188,6 +192,34 @@ class MainActivity : Activity() {
                 Toast.makeText(this, "Root 授权成功，UID 0 已验证。", Toast.LENGTH_LONG).show()
             }
         }, "root-request").start()
+    }
+
+    private fun openKernelSUManager() {
+        val managerPackages = listOf(
+            "me.weishu.kernelsu",
+            "com.rifsxd.ksunext",
+            "me.weishu.kernelsu.pr"
+        )
+        for (managerPackage in managerPackages) {
+            try {
+                val launchIntent = packageManager.getLaunchIntentForPackage(managerPackage)
+                if (launchIntent != null) {
+                    launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    startActivity(launchIntent)
+                    Logger.log("已打开 KernelSU 管理器：$managerPackage。请进入“超级用户”，允许本应用。")
+                    return
+                }
+            } catch (error: Exception) {
+                Logger.log("尝试打开管理器 $managerPackage 失败：" +
+                    (error.message ?: error.javaClass.simpleName))
+            }
+        }
+        Logger.log("未找到受支持包名的 KernelSU 管理器。请手动打开已安装的 KernelSU/KernelSU Next 管理器。")
+        Toast.makeText(
+            this,
+            "没有找到 KernelSU 管理器，请手动打开管理器并进入“超级用户”授权本应用。",
+            Toast.LENGTH_LONG
+        ).show()
     }
 
     private fun logRootResult(name: String, result: RootResult) {
