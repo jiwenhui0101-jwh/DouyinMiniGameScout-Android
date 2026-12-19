@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 TEXT_EXTENSIONS = {".js", ".mjs", ".cjs", ".ts", ".json", ".json5", ".html", ".htm", ".css", ".txt", ".xml", ".yaml", ".yml", ".md", ".ini", ".properties", ".cfg", ".config"}
+BLOCKED_ROOTS = {"/", "/data", "/data/data", "/data/user", "/system", "/proc", "/dev", "/sdcard", "/storage/emulated/0", "/data/user/0/com.ss.android.ugc.aweme"}
 SENSITIVE_PARTS = {"shared_prefs", "sharedpreferences", "cookies", "cookie", "login", "logins", "account", "accounts", "auth", "authentication", "token", "tokens", "credential", "credentials", "keystore", "keychain", "payment", "payments", "wallet", "billing", "identity", "identities", "sessions", "session"}
 KEYWORDS = [
     "彩蛋", "隐藏", "秘密", "解锁", "暗号", "密码", "隐藏关卡", "隐藏结局", "真结局", "特殊结局", "奖励", "成就", "线索", "神秘", "剧情", "机关", "宝箱", "隐藏道具",
@@ -34,7 +35,7 @@ def main() -> int:
     except OSError as exc:
         print(f"[ERROR] Cannot access root: {exc}", file=sys.stderr)
         return 2
-    if not root.is_dir() or sensitive(root):
+    if not root.is_dir() or str(root) in BLOCKED_ROOTS or sensitive(root):
         print("[ERROR] Choose a non-sensitive resource directory.", file=sys.stderr)
         return 2
     out = Path(args.out).expanduser()
