@@ -2,7 +2,7 @@
 
 Android Root 本地抖音小游戏缓存监控与导出工具。
 
-**当前版本：0.5.13（versionCode 21）**
+**当前版本：0.5.14（versionCode 22）**
 
 ## 主要能力
 
@@ -13,6 +13,7 @@ Android Root 本地抖音小游戏缓存监控与导出工具。
 - 导出脚本会在复制前后复核源 mtime；复制或 find 阶段有错误时返回非零状态。
 - Kotlin 端应验证 OUTPUT、SOURCE_MTIME、DONE 协议记录与脚本退出码；仅当 manifest.json 写入并验证存在、导出协议完整且没有错误时，才报告成功。
 - 输出目录位于 `Download/DouyinMiniGameCache`。
+- 主界面提供“清空运行日志”，同步清空屏幕显示与内部 `monitor.log`，不删除导出缓存，也不停止监控。
 - 不申请 INTERNET，不上传缓存，不修改或删除抖音源数据。
 
 ## 安装与使用
