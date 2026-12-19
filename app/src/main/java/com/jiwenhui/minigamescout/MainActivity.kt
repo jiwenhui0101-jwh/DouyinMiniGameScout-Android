@@ -2,6 +2,7 @@ package com.jiwenhui.minigamescout
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -122,6 +123,13 @@ Logger.log("版本信息直接读取自 Android 已安装 APK，不使用硬编�
             setOnClickListener { copyLogs() }
         }
         utilityRow.addView(copyButton, LinearLayout.LayoutParams(0, -2, 1f))
+
+        val clearButton = Button(this).apply {
+            text = "清空运行日志"
+            isAllCaps = false
+            setOnClickListener { confirmClearLogs() }
+        }
+        utilityRow.addView(clearButton, LinearLayout.LayoutParams(0, -2, 1f))
         root.addView(utilityRow, LinearLayout.LayoutParams(-1, -2))
 
         val logTitle = TextView(this).apply {
@@ -346,6 +354,21 @@ Logger.log("版本信息直接读取自 Android 已安装 APK，不使用硬编�
             } catch (_: Exception) {
             }
         }
+    }
+
+    private fun confirmClearLogs() {
+        AlertDialog.Builder(this)
+            .setTitle("清空运行日志")
+            .setMessage("将清空屏幕上显示的日志和内部 monitor.log 文件。不会删除已导出的小游戏缓存，也不会停止正在运行的监控服务。确定继续吗？")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("清空") { _, _ ->
+                Logger.clearLogs {
+                    logView.text = ""
+                    Logger.log("运行日志已由用户清空；从此条记录开始新的测试。")
+                    Toast.makeText(this, "运行日志已清空。", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .show()
     }
 
     private fun copyLogs() {
