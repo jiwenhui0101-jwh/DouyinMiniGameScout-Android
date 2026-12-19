@@ -26,7 +26,7 @@ object Exporter {
         }
 
         Logger.log("开始导出 AppID=$appId，launchcache mtime=$mtime")
-        val result = RootShell.runScript(script, listOf(appId, mtime.toString()), Config.EXPORT_TIMEOUT_MS)
+        val result = RootShell.runScript(script, listOf(appId, mtime.toString()), Config.EXPORT_TIMEOUT_MS, requireDouyinBdp = true)
 
         if (result.stderr.isNotBlank()) Logger.log("导出命令 stderr 原文：\n" + result.stderr.trim())
         if (result.timedOut) Logger.log("导出超时：90 秒命令已终止；可能留下部分导出文件。")
