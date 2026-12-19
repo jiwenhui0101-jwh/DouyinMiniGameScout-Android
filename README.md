@@ -1,73 +1,58 @@
 # DouyinMiniGameScout-Android
 
-**抖音小游戏自动缓存采集与彩蛋线索分析工具（Android / Termux / Root）**
+抖音小游戏运行识别与缓存变化捕获工具（Android / Root）。
 
-当前开发版：**0.2.0-auto-probe**。
+当前 Android APK 版本：**0.3.0**。同时保留 Termux/Python 命令行工具作为备用方案。
 
-## 目标使用流程
+## Android APK 功能
 
-1. 在 Termux 启动自动采集器。
-2. 正常打开抖音里的小游戏并游玩。
-3. 采集器识别抖音小程序/小游戏运行状态，监控相关缓存目录中新建或更新的文件。
-4. 小游戏退出后，采集器自动将本次捕获文件打成 ZIP。
-5. 将 ZIP 发回 ChatGPT，继续分析脚本、文本、资源索引、图片及潜在线索。
+- Root 授权检查（KernelSU / Magisk）。
+- 识别抖音小游戏相关 Activity / 进程特征。
+- 监视抖音应用下名称包含 cache、miniapp、minigame、game、bundle、package、resource 或 download 的候选目录。
+- 记录小游戏会话期间新增或变化的文件。
+- 导出 ZIP，包含捕获文件和 `capture_manifest.json`（大小、修改时间、SHA-256）。
+- 自动识别不成功时，可启用手动模式；手动模式会监视候选缓存变化，并在停止时导出。
 
-## 手机端安装
+## 安装和使用
 
-在 Termux 中执行：
-```sh
-pkg update
-pkg install python git
-termux-setup-storage
-git clone https://github.com/jiwenhui0101-jwh/DouyinMiniGameScout-Android.git
-cd DouyinMiniGameScout-Android
+1. 从 GitHub Releases 下载 `DouyinMiniGameScout-0.3.0-debug.apk` 并安装。
+2. 打开应用，在 KernelSU / Magisk 授权弹窗中允许 Root。
+3. 推荐先点“检查 Root 授权”，确认 UID 0。
+4. 点“开始自动捕获”，再切换到抖音并打开要检查的小游戏。
+5. 退出小游戏后，工具会在检测到运行特征消失一段时间后自动打包；也可以回到工具点“结束并导出当前捕获”。
+6. 若该抖音版本的 Activity / 进程名称没有被自动识别，点“手动模式”，再打开小游戏；结束后点“结束并导出当前捕获”。
+7. ZIP 保存在手机的 `Download/DouyinMiniGameScout/` 目录。
+
+建议在打开小游戏之前启动监测。切换到抖音时不要从最近任务中清理本工具。
+
+## 自动识别的限制
+
+抖音不同版本、不同小游戏引擎和不同设备的缓存目录及进程命名可能不同。自动识别依赖可观察到的 Activity / 进程名称特征；某些版本可能识别不到，需使用手动模式。候选缓存目录也不是小游戏专属目录，因此请尽量在监测期间只打开目标小游戏，以减少无关缓存。
+
+本工具只能捕获本机 Root 可访问、且位于筛选目录中的文件变化。它不能保证捕获所有小游戏资源，也不能读取服务端内容、解密受保护文件或还原编译内容。
+
+## 隐私与安全边界
+
+- 只在本机处理，APK 不包含网络上传逻辑。
+- 排除 Cookie、登录、账号、Token、凭据、支付、会话、浏览历史等敏感路径及数据库/日志类文件。
+- 仅对候选缓存目录做文件清单和变化监测，不扫描整个手机存储或整个系统目录。
+- 不绕过游戏登录、付费、服务端授权或反作弊机制。
+- 不要将包含私人信息的捕获包上传到公开仓库；分享之前先检查 ZIP 内容。
+
+## 云编译
+
+每次向 main 分支推送 Android 工程或构建配置变更，GitHub Actions 会执行：
+
+```bash
+gradle :app:assembleDebug
 ```
 
-第一次启动时，在 KernelSU 中允许 Termux 获取 Root 权限。
+成功后会同时上传 Actions Artifact，并创建一个带 APK 的预发布 Release。
 
-## 启动自动采集
+## Termux / Python 备用工具
 
-```sh
-python3 auto_capture.py
-```
-
-让 Termux 保持运行，再打开抖音小游戏。采集结束后 ZIP 默认保存在：
-
-```text
-~/storage/downloads/DouyinMiniGameScout/
-```
-
-若没有 Termux 共享存储授权，则保存在 `~/DouyinMiniGameScout/`。
-
-## 工作方式与限制
-
-- 自动识别结合抖音前台 Activity 名称，以及可能出现的 `:miniapp...` / `:minigame...` 子进程。
-- 自动寻找目录名含 cache、miniapp、minigame、game、webview、download、bundle、package 等特征的候选缓存目录，并监控新建/更新文件。
-- 对明确命名为 miniapp/game/bundle/package 的目录，也会尝试带上近期存在的缓存，以覆盖部分热启动场景。
-- 这是基于运行状态和缓存变化的自动探测版，不保证适配抖音所有版本。热启动若完全复用旧缓存、缓存放在未识别目录或运行时 Activity 名称变化，可能漏采。
-- 第一次测试建议完全退出抖音，启动采集器，再打开一个小游戏并玩一段时间，退出后等待 ZIP 生成。
-- 如果没有检测到运行状态或 ZIP 缺少资源，把 Termux 输出内容和 ZIP 内的 `capture_manifest.json` 发回来，再按这台手机的实际进程名、Activity 和缓存位置适配。
-
-## 采集范围与隐私
-
-- 只从抖音候选缓存/资源目录复制文件，不会上传到 GitHub 或其他服务器。
-- 跳过 Cookie、登录、账号、认证、Token、支付、凭据、会话及常见数据库/日志文件。
-- 不解密受保护资源、不绕过登录或付费校验、不提取账号令牌。
-- 默认限制单文件 80 MB、单次总量 250 MB、最多 3000 个文件，可通过参数调整。
-- 缓存可能含有应用私有信息；分享 ZIP 前请先检查，不要上传到公开仓库。
-
-## 手动分析工具
-
-仍保留已知目录扫描及文本关键词检索：
-```sh
-python3 scout.py scan "/已确认的资源目录" --out "$HOME/minigame-scout-output"
-python3 clue_finder.py "/已确认的文本资源目录" --out "$HOME/minigame-scout-output/clues.csv"
-```
-
-## 云端构建
-
-GitHub Actions 会检查 Python 语法、运行 CLI 帮助测试并生成源码 ZIP；它不会连接手机或访问本地缓存。
+现有 `scout.py`、`clue_finder.py` 和 `auto_capture.py` 可在已安装 Python 的 Termux 环境使用。Termux 方式详见各脚本的 `--help` 和历史说明。
 
 ## License
 
-MIT，详见 `LICENSE`。
+MIT，详见 LICENSE。
