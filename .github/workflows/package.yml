@@ -1,0 +1,45 @@
+name: Package DouyinMiniGameScout
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - 'scout.py'
+      - 'clue_finder.py'
+      - 'scout.sh'
+      - 'README.md'
+      - 'LICENSE'
+      - '.github/workflows/package.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  package-source:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Validate Python syntax
+        run: python3 -m py_compile scout.py clue_finder.py
+
+      - name: Run CLI help smoke tests
+        run: |
+          python3 scout.py --help
+          python3 clue_finder.py --help
+
+      - name: Build source bundle
+        run: |
+          mkdir -p dist
+          zip -r dist/DouyinMiniGameScout-Android-source.zip \
+            README.md LICENSE scout.py clue_finder.py scout.sh .gitignore .github/workflows/package.yml
+          sha256sum dist/DouyinMiniGameScout-Android-source.zip > dist/SHA256SUMS.txt
+
+      - name: Upload source bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: DouyinMiniGameScout-Android-source
+          path: dist/*
+          retention-days: 14
