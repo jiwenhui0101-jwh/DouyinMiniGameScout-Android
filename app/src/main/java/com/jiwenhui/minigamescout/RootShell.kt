@@ -42,7 +42,7 @@ object RootShell {
         val ordered = (listOfNotNull(preferred) + candidates).distinctBy { it.name }
 
         for (candidate in ordered) {
-            val result = executeCandidate(candidate, null, 5_000L)
+            val result = executeCandidate(candidate, null, Config.CMD_TIMEOUT_MS)
             val output = (result.stdout + " " + result.stderr).trim().take(220)
             Logger.log("Root 探测 [" + candidate.name + "] => exit=" + result.exitCode +
                 ", timedOut=" + result.timedOut + ", output=" + output)
