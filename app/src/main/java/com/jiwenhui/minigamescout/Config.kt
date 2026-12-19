@@ -1,0 +1,14 @@
+package com.jiwenhui.minigamescout
+
+object Config {
+    const val DOUYIN_PKG = "com.ss.android.ugc.aweme"
+    const val BASE = "/data/data/" + DOUYIN_PKG
+    const val LAUNCH_DIR = BASE + "/files/bdp/launchcache"
+    const val OUT_BASE = "/sdcard/Download/DouyinMiniGameCache"
+    const val POLL_MS = 1_500L
+    const val DEBOUNCE_MS = 2_000L
+    const val CMD_TIMEOUT_MS = 15_000L
+    const val NOTIFICATION_CHANNEL_ID = "douyin_minigame_monitor"
+    const val NOTIFICATION_ID = 4107
+    const val APPID_PATTERN = "^[A-Za-z0-9_]{1,64}$"
+}

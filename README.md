@@ -1,62 +1,50 @@
-# DouyinMiniGameScout-Android
+# DouyinMiniGameScout
 
-抖音小游戏运行识别与缓存变化捕获工具（Android / Root）。
+Android Root 本地抖音小游戏缓存监控与导出工具。
 
-当前 Android APK 版本：**0.4.0**。同时保留 Termux/Python 命令行工具作为备用方案。
+当前 Android APK：**0.5.0**。
 
-## Android APK 功能
+## 0.5.0 改动
 
-- Root 授权检查（KernelSU / Magisk）。
-- 识别抖音小游戏相关 Activity / 进程特征。
-- 使用 inotify 监视 `files/bdp/launchcache`、`files/StarkContainer/Unity`、`files/bdp/sandbox/user` 和 `files/StarkContainer/feedbacklog`，同时保留候选目录轮询扫描。
-- 内置 ARM64/ARMv7 原生 inotify 监控器，定向监控抖音小游戏 launchcache、Unity、H5 sandbox 和 feedbacklog 路径，捕获目录创建、移动、修改和写入完成事件；新子目录会动态添加监控。
-- 检测到 AppID 后定向扫描对应 launchcache、Unity、sandbox、feedbacklog 目录，并只额外读取该 AppID 对应的 PlayerPrefs XML，不扫描整个 shared_prefs 目录。
-- 保留 3 秒轮询快照作为事件补偿，避免单纯依赖文件事件造成漏项。
-- 提供一键环境诊断（候选目录、文件数量、修改时间、扩展名、运行识别状态）和一键复制运行日志。
-- 导出时记录尝试读取、失败、跳过、成功的文件数量，并提高单文件及总捕获容量。
-- 导出 ZIP，包含捕获文件和 `capture_manifest.json`（大小、修改时间、SHA-256）。
-- 自动识别不成功时，可启用手动模式；手动模式会监视候选缓存变化，并在停止时导出。
+- 将代码拆分为 Config.kt、RootShell.kt、MonitorService.kt、Exporter.kt、MainActivity.kt 和 Logger.kt。
+- Root 命令统一由 RootShell 执行：先尝试 PATH 中的 `su`，失败时探测 KernelSU / Magisk 常见绝对路径；stdout 与 stderr 由独立线程读取，支持 15 秒超时并终止进程。
+- Root 诊断记录 `su -c 'id'`、`getenforce` 和 `ls -ld /data/data/com.ss.android.ugc.aweme/files/bdp/launchcache` 的 stdout、stderr、退出码与超时状态。
+- 前台服务以 1.5 秒间隔扫描 `files/bdp/launchcache/appid_*`。第一次只建立基线，不导出；新的 AppID 或目录 mtime 增大后等待 2 秒稳定，再执行导出。
+- AppID 必须符合 `^[A-Za-z0-9_]{1,64}$`，并通过 RootShell 的 stdin 脚本参数传递，不拼接为 shell 命令片段。
+- 导出目录依次尝试 `/sdcard/Download`、`/storage/emulated/0/Download` 和 `/data/media/0/Download`。
+- 导出 launchcache、Unity、sandbox 和匹配的 PlayerPrefs XML；额外 find 命中会排除 shared_prefs、数据库、Cookie、Token、账号和会话类路径。
+- 生成 manifest.json，记录 AppID、mtime、输出目录、候选路径状态、find 命中和错误。
+- 日志同时显示在界面并追加写入应用私有目录 `filesDir/monitor.log`。
+- 前台通知显示监控状态和最近 AppID；提供通知权限请求、电池优化白名单入口和导出目录快捷打开。
+- Manifest 不申请 INTERNET 权限；源抖音目录只读，不删除、不修改抖音数据，不自动关闭 SELinux，也不自动重启抖音。
 
-## 安装和使用
+## 使用
 
-1. 从 GitHub Releases 下载 `DouyinMiniGameScout-0.4.0-debug.apk` 并安装。
-2. 打开应用，在 KernelSU / Magisk 授权弹窗中允许 Root。
-3. 推荐先点“检查 Root 授权”，确认 UID 0。
-4. 点“开始自动捕获”，再切换到抖音并打开要检查的小游戏。
-5. 退出小游戏后，工具会在检测到运行特征消失一段时间后自动打包；也可以回到工具点“结束并导出当前捕获”。
-6. 若该抖音版本的 Activity / 进程名称没有被自动识别，点“手动模式”，再打开小游戏；结束后点“结束并导出当前捕获”。
-7. ZIP 保存在手机的 `Download/DouyinMiniGameScout/` 目录。
-8. 若没有导出 ZIP，先点“一键诊断环境”，再点“一键复制运行日志”，把完整日志发回以定位具体目录和读取环节。
+1. 安装 APK，打开后点击“请求 Root”，在 KernelSU 中允许本应用。
+2. 等日志显示 `uid=0(root)`，再点击“开始监控”。
+3. 切换到抖音打开小游戏。监控服务会先建立 launchcache 基线，再检测后续 AppID 新增或目录 mtime 变化。
+4. 导出目录为 `Download/DouyinMiniGameCache/<appid>_<epoch秒>/`。
+5. 点击“打开导出目录”查看文件。若没有导出，使用“复制运行日志”发送 `id`、SELinux、目录访问、扫描和复制错误信息。
 
-建议在打开小游戏之前启动监测。切换到抖音时不要从最近任务中清理本工具。
+建议将应用加入电池优化白名单，避免长时间后台时被系统限制。
 
-## 自动识别的限制
+## 重要限制
 
-抖音不同版本、不同小游戏引擎和不同设备的缓存目录及进程命名可能不同。自动识别依赖可观察到的 Activity / 进程名称特征；某些版本可能识别不到，需使用手动模式。候选缓存目录也不是小游戏专属目录，因此请尽量在监测期间只打开目标小游戏，以减少无关缓存。
+- 当前监控指标是 launchcache 下每个 `appid_*` 目录本身的 mtime。若小游戏只改写已有子目录内部文件，而没有引起该 AppID 根目录 mtime 变化，本轮轮询可能无法发现；这是目录 mtime 监控本身的限制。
+- 某些抖音构建可能将应用数据放在不同的 mount namespace 中。若 Root 的 `id` 为 UID 0，但 `ls` 仍无法访问目标目录，日志会保留原始错误；本版本不会擅自执行 `setenforce 0` 或重启抖音。
+- Android / KernelSU / Magisk 的 su 位置、授权交互和 SELinux 策略会因设备及版本不同而异。Root 可执行文件能启动不等于已经授权；以 `id` 返回 UID 0 为准。
+- 15 秒是单次 Root 命令超时上限。大体积资源复制可能超时并只留下部分输出；manifest 会记录超时和错误。可在日志中查看具体失败内容。
+- Unity PlayerPrefs XML 可能包含本地游戏进度或设置。导出包仅保存在本机 Download，不会自动上传；分享前请检查内容。
 
-本工具只能捕获本机 Root 可访问、且位于筛选目录中的文件变化。它不能保证捕获所有小游戏资源，也不能读取服务端内容、解密受保护文件或还原编译内容。
+## 构建
 
-## 隐私与安全边界
-
-- 只在本机处理，APK 不包含网络上传逻辑。
-- 排除 Cookie、登录、账号、Token、凭据、支付、会话、浏览历史等敏感路径及数据库/日志类文件；仅对检测到的 AppID 读取对应的一个 Unity PlayerPrefs XML（可能包含本地游戏进度和设置），不会复制整个 shared_prefs 目录。
-- 仅对候选缓存目录做文件清单和变化监测，不扫描整个手机存储或整个系统目录。
-- 不绕过游戏登录、付费、服务端授权或反作弊机制。
-- 不要将包含私人信息的捕获包上传到公开仓库；分享之前先检查 ZIP 内容。
-
-## 云编译
-
-每次向 main 分支推送 Android 工程或构建配置变更，GitHub Actions 会执行：
+GitHub Actions 工作流 `.github/workflows/build-debug-apk.yml` 在 main push 或手动触发时运行：
 
 ```bash
-gradle :app:assembleDebug
+gradle assembleDebug --no-daemon
 ```
 
-成功后会同时上传 Actions Artifact，并创建一个带 APK 的预发布 Release。
-
-## Termux / Python 备用工具
-
-现有 `scout.py`、`clue_finder.py` 和 `auto_capture.py` 可在已安装 Python 的 Termux 环境使用。Termux 方式详见各脚本的 `--help` 和历史说明。
+APK artifact 名称为 `app-debug`，同时发布 GitHub 预发布 Release。
 
 ## License
 

@@ -1,0 +1,327 @@
+package com.jiwenhui.minigamescout
+
+import android.Manifest
+import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+
+class MainActivity : Activity() {
+    private lateinit var statusView: TextView
+    private lateinit var logView: TextView
+    private var rootState = "未检查"
+    private var monitorState = "未启动"
+    private var recentAppId = "—"
+    private var recentOutput = "—"
+    private var receiverRegistered = false
+
+    private val statusReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != MonitorService.ACTION_STATUS) return
+            rootState = intent.getStringExtra(MonitorService.EXTRA_ROOT) ?: rootState
+            monitorState = intent.getStringExtra(MonitorService.EXTRA_MONITOR) ?: monitorState
+            recentAppId = intent.getStringExtra(MonitorService.EXTRA_APPID) ?: recentAppId
+            recentOutput = intent.getStringExtra(MonitorService.EXTRA_OUTPUT) ?: recentOutput
+            renderStatus()
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        Logger.initialize(this)
+        buildUi()
+        Logger.setUiListener { line ->
+            runOnUiThread {
+                logView.append(line + "\n")
+                val parent = logView.parent
+                if (parent is ScrollView) parent.post { parent.fullScroll(View.FOCUS_DOWN) }
+            }
+        }
+        val history = Logger.readExisting()
+        if (history.isNotBlank()) logView.text = history
+        Logger.log("DouyinMiniGameScout 0.5.0 已启动。")
+        Logger.log("统一 RootShell：先检查 su，再用 1.5 秒轮询与 2 秒去抖监控 launchcache。")
+        Logger.log("本工具不申请 INTERNET，不上传缓存；源目录只读，复制到 Download。")
+        renderStatus()
+    }
+
+    private fun buildUi() {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(12))
+            setBackgroundColor(0xFFF4F6FA.toInt())
+        }
+
+        val title = TextView(this).apply {
+            text = "小游戏缓存监控"
+            textSize = 24f
+            setTextColor(0xFF172033.toInt())
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(4), 0, dp(6))
+        }
+        root.addView(title, LinearLayout.LayoutParams(-1, -2))
+
+        val intro = TextView(this).apply {
+            text = "先请求 Root，再开始监控。发现 launchcache 中新的或更新的 AppID 后，会等待缓存稳定再导出。"
+            textSize = 13f
+            setTextColor(0xFF536176.toInt())
+            setPadding(0, 0, 0, dp(10))
+        }
+        root.addView(intro, LinearLayout.LayoutParams(-1, -2))
+
+        statusView = TextView(this).apply {
+            textSize = 14f
+            setTextColor(0xFF174A83.toInt())
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            setBackgroundColor(0xFFE5EEF9.toInt())
+        }
+        root.addView(statusView, LinearLayout.LayoutParams(-1, -2))
+
+        addButton(root, "请求 Root", ::requestRoot)
+        addButton(root, "开始监控", ::startMonitoring)
+        addButton(root, "停止监控", ::stopMonitoring)
+        addButton(root, "打开导出目录", ::openExportDirectory)
+        addButton(root, "加入电池优化白名单", ::requestBatteryWhitelist)
+
+        val utilityRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val copyButton = Button(this).apply {
+            text = "复制运行日志"
+            isAllCaps = false
+            setOnClickListener { copyLogs() }
+        }
+        utilityRow.addView(copyButton, LinearLayout.LayoutParams(0, -2, 1f))
+        root.addView(utilityRow, LinearLayout.LayoutParams(-1, -2))
+
+        val logTitle = TextView(this).apply {
+            text = "运行日志（同时保存到 filesDir/monitor.log）"
+            textSize = 14f
+            setTextColor(0xFF172033.toInt())
+            setPadding(0, dp(8), 0, dp(5))
+        }
+        root.addView(logTitle, LinearLayout.LayoutParams(-1, -2))
+
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            logView = TextView(this@MainActivity).apply {
+                textSize = 11.5f
+                setTextColor(0xFF263247.toInt())
+                setPadding(dp(10), dp(9), dp(10), dp(9))
+                setBackgroundColor(0xFFFFFFFF.toInt())
+            }
+            addView(logView)
+        }
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        setContentView(root)
+    }
+
+    private fun addButton(parent: LinearLayout, label: String, action: () -> Unit) {
+        val button = Button(this).apply {
+            text = label
+            isAllCaps = false
+            setOnClickListener { action() }
+        }
+        parent.addView(button, LinearLayout.LayoutParams(-1, -2))
+    }
+
+    private fun requestRoot() {
+        rootState = "请求授权中"
+        renderStatus()
+        Logger.log("用户点击“请求 Root”，执行 su -c 'id'。")
+
+        Thread({
+            val id = RootShell.run("id", Config.CMD_TIMEOUT_MS)
+            logRootResult("su -c 'id'", id)
+
+            val selinux = RootShell.run("getenforce", Config.CMD_TIMEOUT_MS)
+            logRootResult("getenforce", selinux)
+
+            val listing = RootShell.run(
+                "ls -ld " + RootShell.shellQuote(Config.LAUNCH_DIR),
+                Config.CMD_TIMEOUT_MS
+            )
+            logRootResult("ls -ld " + Config.LAUNCH_DIR, listing)
+            if (listing.exitCode != 0 || listing.stdout.contains("No such file")) {
+                Logger.log("launchcache 目录不存在或无法访问：" + Config.LAUNCH_DIR)
+            }
+
+            val granted = id.success && id.stdout.contains("uid=0")
+            runOnUiThread {
+                rootState = if (granted) "已授权 UID 0" else "未确认 UID 0"
+                renderStatus()
+                Toast.makeText(
+                    this,
+                    if (granted) "Root 授权成功" else "Root 尚未通过，请查看 id / getenforce / ls 日志",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }, "root-request").start()
+    }
+
+    private fun logRootResult(name: String, result: RootResult) {
+        Logger.log(
+            "$name => exit=${result.exitCode}, timedOut=${result.timedOut}, stdout=${result.stdout.trim()}, stderr=${result.stderr.trim()}"
+        )
+    }
+
+    private fun startMonitoring() {
+        if (rootState != "已授权 UID 0") {
+            Toast.makeText(this, "请先点“请求 Root”，确认 UID 0。", Toast.LENGTH_LONG).show()
+            requestRoot()
+            return
+        }
+
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+            return
+        }
+        launchMonitorService()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_NOTIFICATIONS) {
+            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+                Logger.log("POST_NOTIFICATIONS 已允许。")
+            } else {
+                Logger.log("POST_NOTIFICATIONS 未允许；系统仍可能在任务管理器中显示前台服务，通知栏显示会受限。")
+            }
+            launchMonitorService()
+        }
+    }
+
+    private fun launchMonitorService() {
+        val intent = Intent(this, MonitorService::class.java)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent)
+            else startService(intent)
+            monitorState = "启动中"
+            renderStatus()
+            Logger.log("已请求启动前台监控服务。")
+        } catch (error: Exception) {
+            Logger.log("启动监控服务失败：" + (error.message ?: error.javaClass.simpleName))
+            Toast.makeText(this, "启动服务失败，请查看日志。", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun stopMonitoring() {
+        val stopped = stopService(Intent(this, MonitorService::class.java))
+        monitorState = if (stopped) "正在停止" else "未运行"
+        renderStatus()
+        Logger.log("用户请求停止监控，stopService=$stopped。")
+    }
+
+    private fun openExportDirectory() {
+        val uri = Uri.parse(
+            "content://com.android.externalstorage.documents/document/primary%3ADownload%2FDouyinMiniGameCache"
+        )
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "vnd.android.document/directory")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            startActivity(intent)
+        } catch (error: Exception) {
+            Logger.log("无法打开导出目录：" + (error.message ?: error.javaClass.simpleName))
+            Toast.makeText(this, "没有可用的文件管理器处理该目录。", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun requestBatteryWhitelist() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            Toast.makeText(this, "当前 Android 版本不需要此设置。", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            val power = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+            if (power.isIgnoringBatteryOptimizations(packageName)) {
+                Toast.makeText(this, "本应用已在电池优化白名单中。", Toast.LENGTH_SHORT).show()
+                return
+            }
+            startActivity(
+                Intent(
+                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:$packageName")
+                )
+            )
+        } catch (error: Exception) {
+            Logger.log("打开电池优化设置失败：" + (error.message ?: error.javaClass.simpleName))
+            try {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun copyLogs() {
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as? ClipboardManager
+        if (clipboard == null) {
+            Toast.makeText(this, "剪贴板不可用。", Toast.LENGTH_SHORT).show()
+            return
+        }
+        clipboard.setPrimaryClip(ClipData.newPlainText("DouyinMiniGameScout log", logView.text.toString()))
+        Toast.makeText(this, "日志已复制。", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun renderStatus() {
+        if (!::statusView.isInitialized) return
+        statusView.text = "Root 状态：$rootState\n监控状态：$monitorState\n最近 AppID：$recentAppId\n最近输出目录：$recentOutput"
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (!receiverRegistered) {
+            val filter = IntentFilter(MonitorService.ACTION_STATUS)
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(statusReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("DEPRECATION")
+                registerReceiver(statusReceiver, filter)
+            }
+            receiverRegistered = true
+        }
+    }
+
+    override fun onStop() {
+        if (receiverRegistered) {
+            unregisterReceiver(statusReceiver)
+            receiverRegistered = false
+        }
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        Logger.setUiListener(null)
+        super.onDestroy()
+    }
+
+    private fun dp(value: Int): Int =
+        (value * resources.displayMetrics.density + 0.5f).toInt()
+
+    companion object {
+        private const val REQUEST_NOTIFICATIONS = 7001
+    }
+}
