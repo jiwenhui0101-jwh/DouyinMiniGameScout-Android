@@ -6,6 +6,7 @@ on:
     branches: [ main ]
     paths:
       - 'app/**'
+      - 'tools/**'
       - 'settings.gradle'
       - 'build.gradle'
       - 'gradle.properties'
@@ -41,12 +42,24 @@ jobs:
       - name: Accept Android SDK licenses and install components
         run: |
           yes | sdkmanager --licenses
-          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
 
       - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+
+      - name: Build native inotify watcher
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME}}"
+          NDK="$SDK_ROOT/ndk/27.2.12479018"
+          TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          mkdir -p app/src/main/assets
+          "$TOOLCHAIN/aarch64-linux-android24-clang" -O2 -Wall -Wextra tools/scoutwatch.c -o app/src/main/assets/scoutwatch-arm64
+          "$TOOLCHAIN/armv7a-linux-androideabi21-clang" -O2 -Wall -Wextra tools/scoutwatch.c -o app/src/main/assets/scoutwatch-arm
+          file app/src/main/assets/scoutwatch-arm64 app/src/main/assets/scoutwatch-arm
+          ls -lh app/src/main/assets/
 
       - name: Verify toolchain
         run: |
@@ -60,9 +73,9 @@ jobs:
       - name: Prepare APK and checksum
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/DouyinMiniGameScout-0.3.2-debug.apk
-          sha256sum dist/DouyinMiniGameScout-0.3.2-debug.apk > dist/SHA256SUMS.txt
-          test -s dist/DouyinMiniGameScout-0.3.2-debug.apk
+          cp app/build/outputs/apk/debug/app-debug.apk dist/DouyinMiniGameScout-0.4.0-debug.apk
+          sha256sum dist/DouyinMiniGameScout-0.4.0-debug.apk > dist/SHA256SUMS.txt
+          test -s dist/DouyinMiniGameScout-0.4.0-debug.apk
           ls -lh dist/
 
       - name: Upload APK artifact
@@ -78,10 +91,10 @@ jobs:
           tag_name: scout-apk-${{ github.run_number }}
           name: "DouyinMiniGameScout Android APK ${{ github.run_number }}"
           body: |
-            Android debug APK for DouyinMiniGameScout 0.3.2.
+            Android debug APK for DouyinMiniGameScout 0.4.0.
             Grant Root permission with KernelSU/Magisk. See README for usage and limitations.
           prerelease: true
           make_latest: false
           files: |
-            dist/DouyinMiniGameScout-0.3.2-debug.apk
+            dist/DouyinMiniGameScout-0.4.0-debug.apk
             dist/SHA256SUMS.txt

@@ -5,6 +5,7 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.ContentValues;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
@@ -37,6 +38,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Date;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -44,7 +46,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TimeZone;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -53,20 +58,22 @@ public class MainActivity extends Activity {
     private static final String PACKAGE_NAME = "com.ss.android.ugc.aweme";
     private static final String APP_ROOT = "/data/user/0/" + PACKAGE_NAME;
     private static final String EXTERNAL_ROOT = "/storage/emulated/0/Android/data/" + PACKAGE_NAME + "/files";
+    private static final String APP_FILES_ROOT = APP_ROOT + "/files";
     private static final int MAX_CANDIDATE_DIRS = 100;
-    private static final int MAX_SNAPSHOT_FILES = 12000;
-    private static final int MAX_CAPTURE_FILES = 1000;
-    private static final long MAX_FILE_BYTES = 80L * 1024L * 1024L;
-    private static final long MAX_CAPTURE_BYTES = 250L * 1024L * 1024L;
+    private static final int MAX_SNAPSHOT_FILES = 20000;
+    private static final int MAX_CAPTURE_FILES = 3000;
+    private static final long MAX_FILE_BYTES = 256L * 1024L * 1024L;
+    private static final long MAX_CAPTURE_BYTES = 512L * 1024L * 1024L;
     private static final long POLL_MS = 3000L;
-    private static final long IDLE_FINALIZE_MS = 18000L;
+    private static final long IDLE_FINALIZE_MS = 90000L;
 
     private static final String[] DIR_HINTS = {
-            "cache", "miniapp", "minigame", "mini_app", "mini_game", "game", "bundle", "package", "resource", "download", "webview"
+            "cache", "miniapp", "minigame", "mini_app", "mini_game", "game", "bundle", "package", "resource", "download", "webview",
+            "launchcache", "starkcontainer", "unity", "sandbox", "feedbacklog"
     };
     private static final String[] WARM_CACHE_HINTS = {
             "miniapp", "minigame", "mini_app", "mini_game", "game", "bundle", "package",
-            "webview", "cache", "download", "resource"
+            "webview", "cache", "download", "resource", "launchcache", "starkcontainer", "unity", "sandbox", "feedbacklog"
     };
     private static final String[] BLOCKED_PARTS = {
             "shared_prefs", "sharedpreferences", "cookie", "login", "account", "auth",
@@ -104,7 +111,7 @@ public class MainActivity extends Activity {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         buildUi();
-        appendLog("DouyinMiniGameScout 0.3.1 已启动。");
+        appendLog("DouyinMiniGameScout 0.4.0 已启动（原生 inotify 定向监控）。");
         appendLog("工作方式：先点“开始自动捕获”，再切到抖音打开小游戏。");
         appendLog("仅在本机读取 Root 可访问的候选缓存目录；不会联网上传。");
         appendLog("提示：首次点击开始时，KernelSU 会弹出 Root 授权，请选择允许。");
@@ -265,6 +272,18 @@ public class MainActivity extends Activity {
                     }
                 }
 
+                String[] targetPaths = {
+                        APP_FILES_ROOT + "/bdp/launchcache",
+                        APP_FILES_ROOT + "/StarkContainer/Unity",
+                        APP_FILES_ROOT + "/bdp/sandbox/user",
+                        APP_FILES_ROOT + "/StarkContainer/feedbacklog"
+                };
+                for (String target : targetPaths) {
+                    String state = runRoot("[ -d " + quote(target) + " ] && echo EXISTS || echo MISSING", 8).trim();
+                    appendLog("定向目录检查：" + state + " | " + target);
+                }
+                appendLog("inotify 原生监控器资产：" +
+                        (assetExists("scoutwatch-arm64") || assetExists("scoutwatch-arm") ? "存在" : "未打包"));
                 List<String> dirs = findCandidateDirs();
                 lastCandidateDirCount = dirs.size();
                 appendLog("诊断候选目录数：" + dirs.size());
@@ -402,6 +421,194 @@ public class MainActivity extends Activity {
         appendLog("收到结束请求，准备打包当前会话。");
     }
 
+
+
+    private volatile Process inotifyProcess;
+    private volatile Thread inotifyReaderThread;
+    private volatile boolean inotifyQueueOverflow = false;
+    private final BlockingQueue<String> inotifyEvents = new ArrayBlockingQueue<>(4096);
+    private String inotifyBinaryOnDevice = "";
+
+    private boolean startInotifyWatcher() {
+        try {
+            String assetName = null;
+            for (String abi : Build.SUPPORTED_ABIS) {
+                if ("arm64-v8a".equals(abi)) { assetName = "scoutwatch-arm64"; break; }
+                if ("armeabi-v7a".equals(abi) && assetName == null) assetName = "scoutwatch-arm";
+            }
+            if (assetName == null) {
+                appendLog("inotify 不支持当前 CPU ABI：" + java.util.Arrays.toString(Build.SUPPORTED_ABIS) + "；将保留轮询扫描。");
+                return false;
+            }
+
+            File localBinary = new File(getCacheDir(), assetName);
+            try (InputStream in = getAssets().open(assetName);
+                 OutputStream out = new FileOutputStream(localBinary)) {
+                byte[] buffer = new byte[32 * 1024];
+                int n;
+                while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
+            }
+
+            inotifyBinaryOnDevice = "/data/local/tmp/douyin_scoutwatch_" + android.os.Process.myPid();
+            String prepare = "cp " + quote(localBinary.getAbsolutePath()) + " " +
+                    quote(inotifyBinaryOnDevice) + " && chmod 755 " + quote(inotifyBinaryOnDevice) +
+                    " && test -x " + quote(inotifyBinaryOnDevice) + " && echo SCOUTWATCH_READY";
+            String prepareResult = runRoot(prepare, 20);
+            if (!prepareResult.contains("SCOUTWATCH_READY")) {
+                appendLog("inotify 原生监控器准备失败：" + limitText(prepareResult, 300));
+                return false;
+            }
+
+            String[] roots = {
+                    APP_FILES_ROOT + "/bdp/launchcache",
+                    APP_FILES_ROOT + "/StarkContainer/Unity",
+                    APP_FILES_ROOT + "/bdp/sandbox/user",
+                    APP_FILES_ROOT + "/StarkContainer/feedbacklog"
+            };
+            StringBuilder command = new StringBuilder("exec ").append(quote(inotifyBinaryOnDevice));
+            for (String root : roots) command.append(" ").append(quote(root));
+            Process watcher = new ProcessBuilder("su", "-c", command.toString())
+                    .redirectErrorStream(true).start();
+            inotifyProcess = watcher;
+            inotifyReaderThread = new Thread(() -> {
+                try (BufferedReader reader = new BufferedReader(
+                        new InputStreamReader(watcher.getInputStream(), StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = reader.readLine()) != null) {
+                        if (!inotifyEvents.offer(line)) inotifyQueueOverflow = true;
+                    }
+                } catch (Exception e) {
+                    if (running) inotifyEvents.offer("READER_ERROR\t" + safeMessage(e));
+                }
+            }, "MiniGameScout-inotify-reader");
+            inotifyReaderThread.setDaemon(true);
+            inotifyReaderThread.start();
+            appendLog("原生 inotify 监控器已启动，监控 launchcache / Unity / sandbox / feedbacklog。");
+            return true;
+        } catch (Exception e) {
+            appendLog("原生 inotify 启动失败：" + safeMessage(e) + "；将保留轮询扫描。");
+            stopInotifyWatcher();
+            return false;
+        }
+    }
+
+    private void stopInotifyWatcher() {
+        Process process = inotifyProcess;
+        inotifyProcess = null;
+        if (process != null) process.destroyForcibly();
+        if (!inotifyBinaryOnDevice.isEmpty()) {
+            try { runRoot("rm -f " + quote(inotifyBinaryOnDevice), 5); } catch (Exception ignored) { }
+            inotifyBinaryOnDevice = "";
+        }
+    }
+
+    private String extractAppId(String path) {
+        if (path == null) return "";
+        Matcher launch = Pattern.compile("/appid_([A-Za-z0-9_-]{4,})(?:/|$)", Pattern.CASE_INSENSITIVE).matcher(path);
+        if (launch.find()) return launch.group(1);
+        String[] markers = {
+                "/StarkContainer/Unity/",
+                "/bdp/sandbox/user/",
+                "/StarkContainer/feedbacklog/"
+        };
+        for (String marker : markers) {
+            int at = path.indexOf(marker);
+            if (at >= 0) {
+                String tail = path.substring(at + marker.length());
+                int slash = tail.indexOf('/');
+                String candidate = slash >= 0 ? tail.substring(0, slash) : tail;
+                if (candidate.matches("[A-Za-z0-9_-]{8,80}") &&
+                        !candidate.equalsIgnoreCase("current")) return candidate;
+            }
+        }
+        return "";
+    }
+
+    private List<String> appIdDirectories(String appId) {
+        String id = appId == null ? "" : appId.trim();
+        List<String> paths = new ArrayList<>();
+        if (!id.matches("[A-Za-z0-9_-]{4,80}")) return paths;
+        paths.add(APP_FILES_ROOT + "/bdp/launchcache/appid_" + id);
+        paths.add(APP_FILES_ROOT + "/StarkContainer/Unity/" + id);
+        paths.add(APP_FILES_ROOT + "/bdp/sandbox/user/" + id);
+        paths.add(APP_FILES_ROOT + "/StarkContainer/feedbacklog/" + id);
+        return paths;
+    }
+
+    private Map<String, Stamp> snapshotAppId(String appId) throws Exception {
+        Map<String, Stamp> result = snapshot(appIdDirectories(appId));
+        String prefs = APP_ROOT + "/shared_prefs/_uc_" + appId +
+                "com.ss.android.ugc.aweme.v2.playerprefs.xml";
+        String command = "if [ -f " + quote(prefs) + " ]; then stat -c '%s %Y' " +
+                quote(prefs) + " 2>/dev/null; else echo MISSING; fi";
+        String meta = runRoot(command, 8).trim();
+        String[] values = meta.split("\\s+");
+        if (values.length >= 2 && !"MISSING".equals(values[0])) {
+            try {
+                long size = Long.parseLong(values[0]);
+                long mtime = Long.parseLong(values[1]);
+                if (size >= 0 && size <= MAX_FILE_BYTES) {
+                    result.put(prefs, new Stamp(size, mtime));
+                    appendLog("找到该 AppID 的 Unity PlayerPrefs 文件（可能包含本地存档/设置）。");
+                }
+            } catch (NumberFormatException ignored) { }
+        }
+        return result;
+    }
+
+    private boolean handleInotifyEvents(Map<String, Long> pendingAppIds) {
+        boolean appIdEvent = false;
+        String line;
+        int shown = 0;
+        long now = System.currentTimeMillis();
+        while ((line = inotifyEvents.poll()) != null) {
+            if (line.startsWith("READY\t")) {
+                appendLog("inotify 就绪：" + line.replace('\t', ' '));
+            } else if (line.startsWith("ROOT\t")) {
+                appendLog("inotify 监控根：" + line.replace('\t', ' '));
+            } else if (line.startsWith("WATCH_ERROR\t") || line.startsWith("WATCH_LIMIT\t") ||
+                    line.startsWith("FATAL\t") || line.startsWith("READER_ERROR\t")) {
+                appendLog("inotify 诊断：" + line.replace('\t', ' '));
+            } else if (line.startsWith("OVERFLOW\t")) {
+                inotifyQueueOverflow = true;
+                appendLog("警告：inotify 事件队列溢出，少量事件可能丢失；3 秒轮询快照继续补偿，停止时还会执行最终扫描。");
+            } else if (line.startsWith("EVENT\t")) {
+                String[] parts = line.split("\\t", 3);
+                if (parts.length >= 3) {
+                    String path = parts[2];
+                    String appId = extractAppId(path);
+                    if (!appId.isEmpty()) {
+                        pendingAppIds.put(appId, now);
+                        appIdEvent = true;
+                        if (shown < 12) {
+                            appendLog("inotify 捕获到小游戏路径事件：" + path);
+                            shown++;
+                        }
+                    } else if (shown < 12 && (path.contains("/launchcache") ||
+                            path.contains("/StarkContainer/Unity") ||
+                            path.contains("/bdp/sandbox/user"))) {
+                        appendLog("inotify 目标目录事件（暂未解析出 AppID）：" + path);
+                        shown++;
+                    }
+                }
+            }
+        }
+        if (inotifyQueueOverflow) {
+            appendLog("已触发 inotify 事件补偿扫描；若重复溢出，将降低监控目录范围。");
+            inotifyQueueOverflow = false;
+        }
+        return appIdEvent;
+    }
+
+    private boolean assetExists(String name) {
+        try (InputStream in = getAssets().open(name)) {
+            return in.read() >= 0;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+
     private void monitorLoop() {
         Map<String, Stamp> previous = new LinkedHashMap<>();
         Map<String, Stamp> changed = new LinkedHashMap<>();
@@ -409,6 +616,7 @@ public class MainActivity extends Activity {
         long lastActive = 0L;
         long lastDirRefresh = 0L;
         String startedAt = "";
+        Map<String, Long> pendingAppIds = new LinkedHashMap<>();
         String lastActivity = "";
         String lastProcesses = "";
         long lastHeartbeat = 0L;
@@ -417,6 +625,8 @@ public class MainActivity extends Activity {
         try {
             String uid = runRoot("id -u", 12).trim();
             if (!"0".equals(uid)) throw new Exception("Root UID 不是 0。请在 KernelSU 中允许本应用。");
+            boolean nativeWatcher = startInotifyWatcher();
+            if (!nativeWatcher) appendLog("当前使用 3 秒轮询兜底；定向 inotify 未启动。");
 
             dirs = findCandidateDirs();
             appendLog("发现候选缓存目录：" + dirs.size() + " 个。");
@@ -440,6 +650,25 @@ public class MainActivity extends Activity {
                     lastDirRefresh = now;
                 }
 
+                boolean appIdEvent = handleInotifyEvents(pendingAppIds);
+                boolean appIdSignal = false;
+                Iterator<Map.Entry<String, Long>> appIdIterator = pendingAppIds.entrySet().iterator();
+                while (appIdIterator.hasNext()) {
+                    Map.Entry<String, Long> pending = appIdIterator.next();
+                    if (exportRequested || now - pending.getValue() >= 2500L) {
+                        String appId = pending.getKey();
+                        try {
+                            Map<String, Stamp> appFiles = snapshotAppId(appId);
+                            changed.putAll(appFiles);
+                            appendLog("AppID 定向扫描完成：" + appId + "，相关文件=" + appFiles.size() +
+                                    "，扫描路径=" + appIdDirectories(appId).size() + " 个；文件将在停止时统一打包。");
+                        } catch (Exception e) {
+                            appendLog("AppID 定向扫描失败：" + appId + "：" + safeMessage(e));
+                        }
+                        appIdSignal = true;
+                        appIdIterator.remove();
+                    }
+                }
                 Detection detection = detectMiniGame();
                 lastActivity = detection.activity;
                 lastProcesses = detection.processes;
@@ -463,7 +692,7 @@ public class MainActivity extends Activity {
                     lastHeartbeat = now;
                 }
 
-                if (detection.active || forceCaptureMode) {
+                if (detection.active || forceCaptureMode || appIdEvent || appIdSignal) {
                     lastActive = now;
                     if (!sessionActive) {
                         sessionActive = true;
@@ -525,6 +754,7 @@ public class MainActivity extends Activity {
             appendLog("监测错误：" + safeMessage(e));
             setStatus("状态：发生错误，请检查 Root 权限和日志");
         } finally {
+            stopInotifyWatcher();
             running = false;
             exportRequested = false;
             forceCaptureMode = false;
@@ -550,6 +780,10 @@ public class MainActivity extends Activity {
         }
 
         String[] known = {
+                APP_FILES_ROOT + "/bdp/launchcache",
+                APP_FILES_ROOT + "/StarkContainer/Unity",
+                APP_FILES_ROOT + "/bdp/sandbox/user",
+                APP_FILES_ROOT + "/StarkContainer/feedbacklog",
                 APP_ROOT + "/app_webview/Default/Cache",
                 APP_ROOT + "/app_webview/Default/Code Cache",
                 APP_ROOT + "/app_webview/Default/Service Worker/CacheStorage"
@@ -712,7 +946,7 @@ public class MainActivity extends Activity {
 
             JSONObject report = new JSONObject();
             report.put("tool", "DouyinMiniGameScout");
-            report.put("version", "0.3.2-android-root");
+            report.put("version", "0.4.0-android-root-inotify");
             report.put("package", PACKAGE_NAME);
             report.put("started_local", startedAt);
             report.put("finished_local", nowIso());
@@ -872,6 +1106,11 @@ public class MainActivity extends Activity {
 
     private static boolean isBlocked(String path) {
         String lower = path.toLowerCase(Locale.ROOT);
+        String baseName = lower.substring(lower.lastIndexOf('/') + 1);
+        if (lower.startsWith((APP_ROOT + "/shared_prefs/_uc_").toLowerCase(Locale.ROOT)) &&
+                baseName.matches("_uc_[a-z0-9_-]{4,80}com\\.ss\\.android\\.ugc\\.aweme\\.v2\\.playerprefs\\.xml")) {
+            return false;
+        }
         for (String block : BLOCKED_PARTS) if (lower.contains(block)) return true;
         String base = lower.substring(lower.lastIndexOf('/') + 1);
         String[] blockedFileNames = {
