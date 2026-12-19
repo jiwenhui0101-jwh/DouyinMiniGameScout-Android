@@ -1,6 +1,7 @@
 package com.jiwenhui.minigamescout
 
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
 
@@ -26,16 +27,64 @@ object RootShell {
      * In particular, some KernelSU setups expose su through PATH or require
      * the shell-wrapper exec path; a direct /system/bin/su exec may return ENOENT.
      */
+    /**
+     * Match the historical 0.4.x resolver first: probe every known KernelSU
+     * location, including debug_ramdisk, vendor and /data/adb/ksu/bin.
+     * Then enumerate every PATH directory. Keep shell wrappers as last-resort
+     * compatibility fallbacks. Every candidate still has to return UID 0.
+     */
     private fun launchStrategies(command: String): List<Launch> {
         val quotedCommand = shellQuote(command)
-        return listOf(
-            Launch("PATH su", listOf("su", "-c", command)),
-            Launch("shell wrapper -> PATH su", listOf("/system/bin/sh", "-c", "exec su -c $quotedCommand")),
-            Launch("KernelSU /system/bin/su", listOf("/system/bin/su", "-c", command)),
-            Launch("shell wrapper -> /system/bin/su", listOf("/system/bin/sh", "-c", "exec /system/bin/su -c $quotedCommand")),
-            Launch("legacy /system/xbin/su", listOf("/system/xbin/su", "-c", command)),
-            Launch("legacy /sbin/su", listOf("/sbin/su", "-c", command))
+        val absolutePaths = listOf(
+            "/system/bin/su",
+            "/system/xbin/su",
+            "/sbin/su",
+            "/debug_ramdisk/su",
+            "/vendor/bin/su",
+            "/data/adb/ksu/bin/su"
         )
+        val pathEntries = (System.getenv("PATH") ?: "")
+            .split(File.pathSeparatorChar)
+            .filter { it.isNotBlank() }
+            .map { File(it, "su").absolutePath }
+        val direct = (absolutePaths + pathEntries).distinct().map { path ->
+            val label = when (path) {
+                "/system/bin/su" -> "historical /system/bin/su"
+                "/system/xbin/su" -> "historical /system/xbin/su"
+                "/sbin/su" -> "historical /sbin/su"
+                "/debug_ramdisk/su" -> "historical /debug_ramdisk/su"
+                "/vendor/bin/su" -> "historical /vendor/bin/su"
+                "/data/adb/ksu/bin/su" -> "historical /data/adb/ksu/bin/su"
+                else -> "PATH candidate $path"
+            }
+            Launch(label, listOf(path, "-c", command))
+        }
+        return listOf(Launch("PATH su command", listOf("su", "-c", command))) +
+            direct +
+            listOf(
+                Launch("shell wrapper -> PATH su", listOf("/system/bin/sh", "-c", "exec su -c $quotedCommand")),
+                Launch("shell wrapper -> /system/bin/su", listOf("/system/bin/sh", "-c", "exec /system/bin/su -c $quotedCommand"))
+            )
+    }
+
+    private fun logSuPathDiagnostics() {
+        val paths = linkedSetOf(
+            "/system/bin/su",
+            "/system/xbin/su",
+            "/sbin/su",
+            "/debug_ramdisk/su",
+            "/vendor/bin/su",
+            "/data/adb/ksu/bin/su"
+        )
+        (System.getenv("PATH") ?: "").split(File.pathSeparatorChar)
+            .filter { it.isNotBlank() }
+            .forEach { paths.add(File(it, "su").absolutePath) }
+        for (path in paths) {
+            val file = File(path)
+            Logger.log(
+                "su 文件状态 [$path]：exists=${file.exists()}, isFile=${file.isFile}, canExecute=${file.canExecute()}"
+            )
+        }
     }
 
     private fun isUidZero(result: RootResult): Boolean {
@@ -45,6 +94,7 @@ object RootShell {
     }
 
     private fun resolveRootStrategy(timeoutMs: Long = Config.CMD_TIMEOUT_MS): Launch? {
+        logSuPathDiagnostics()
         val candidates = launchStrategies("id")
         val preferred = selectedStrategy?.let { name -> candidates.firstOrNull { it.name == name } }
         val ordered = (listOfNotNull(preferred) + candidates).distinctBy { it.name }
@@ -160,7 +210,7 @@ object RootShell {
             if (process?.isAlive == true) process.destroyForcibly()
         }
 
-        Logger.log("Root 兼容探测顺序：PATH su、shell wrapper、/system/bin/su、legacy su；每个入口必须实际返回 UID 0 才会被采用。")
+        Logger.log("Root 探测恢复 0.4.x 历史入口：system、xbin、sbin、debug_ramdisk、vendor、KernelSU 私有目录及完整 PATH；另保留 shell wrapper。每个入口必须实际返回 UID 0 才会被采用。")
         Logger.log("不会创建或复制 su，也不会在 UID 0 验证前扫描或导出抖音目录。")
     }
 

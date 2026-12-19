@@ -58,8 +58,8 @@ class MainActivity : Activity() {
         }
         val history = Logger.readExisting()
         if (history.isNotBlank()) logView.text = history
-        Logger.log("DouyinMiniGameScout 0.5.8 已启动。")
-        Logger.log("Root 检测优先使用 KernelSU 标准入口；UID 0 未确认时不会执行目录扫描或导出。")
+        Logger.log("DouyinMiniGameScout 0.5.9 已启动。")
+        Logger.log("Root 探测恢复 0.4.x 历史 su 路径并枚举 PATH；UID 0 未确认时不会执行目录扫描或导出。")
         Logger.log("KernelSU 默认采用主动授权：不会因本应用调用 su 自动弹出授权框，需在管理器超级用户列表手动允许。")
         Logger.log("本工具不申请 INTERNET，不上传缓存；源目录只读，复制到 Download。")
         Logger.log("当前应用 UID=${Process.myUid()}，Android API=${Build.VERSION.SDK_INT}。")
