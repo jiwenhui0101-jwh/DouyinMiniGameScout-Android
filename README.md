@@ -2,26 +2,29 @@
 
 抖音小游戏运行识别与缓存变化捕获工具（Android / Root）。
 
-当前 Android APK 版本：**0.3.1**。同时保留 Termux/Python 命令行工具作为备用方案。
+当前 Android APK 版本：**0.3.2**。同时保留 Termux/Python 命令行工具作为备用方案。
 
 ## Android APK 功能
 
 - Root 授权检查（KernelSU / Magisk）。
 - 识别抖音小游戏相关 Activity / 进程特征。
 - 监视抖音应用下名称包含 cache、miniapp、minigame、game、bundle、package、resource 或 download 的候选目录。
-- 记录小游戏会话期间新增或变化的文件；识别开始时额外纳入最近 30 天内路径标记为小游戏/WebView 的近期缓存文件，兼容资源预热或已存在的缓存。
+- 记录小游戏会话期间新增或变化的文件；识别开始时额外纳入最近 90 天内路径标记为小游戏、WebView、Cache、Download 的近期缓存文件，兼容资源预热或已存在的缓存。
+- 提供一键环境诊断（候选目录、文件数量、修改时间、扩展名、运行识别状态）和一键复制运行日志。
+- 导出时记录尝试读取、失败、跳过、成功的文件数量，并提高单文件及总捕获容量。
 - 导出 ZIP，包含捕获文件和 `capture_manifest.json`（大小、修改时间、SHA-256）。
 - 自动识别不成功时，可启用手动模式；手动模式会监视候选缓存变化，并在停止时导出。
 
 ## 安装和使用
 
-1. 从 GitHub Releases 下载 `DouyinMiniGameScout-0.3.1-debug.apk` 并安装。
+1. 从 GitHub Releases 下载 `DouyinMiniGameScout-0.3.2-debug.apk` 并安装。
 2. 打开应用，在 KernelSU / Magisk 授权弹窗中允许 Root。
 3. 推荐先点“检查 Root 授权”，确认 UID 0。
 4. 点“开始自动捕获”，再切换到抖音并打开要检查的小游戏。
 5. 退出小游戏后，工具会在检测到运行特征消失一段时间后自动打包；也可以回到工具点“结束并导出当前捕获”。
 6. 若该抖音版本的 Activity / 进程名称没有被自动识别，点“手动模式”，再打开小游戏；结束后点“结束并导出当前捕获”。
 7. ZIP 保存在手机的 `Download/DouyinMiniGameScout/` 目录。
+8. 若没有导出 ZIP，先点“一键诊断环境”，再点“一键复制运行日志”，把完整日志发回以定位具体目录和读取环节。
 
 建议在打开小游戏之前启动监测。切换到抖音时不要从最近任务中清理本工具。
 

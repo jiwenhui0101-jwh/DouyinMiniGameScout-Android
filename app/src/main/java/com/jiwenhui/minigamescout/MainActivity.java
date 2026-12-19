@@ -1,6 +1,8 @@
 package com.jiwenhui.minigamescout;
 
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ContentValues;
 import android.net.Uri;
 import android.os.Bundle;
@@ -52,15 +54,19 @@ public class MainActivity extends Activity {
     private static final String APP_ROOT = "/data/user/0/" + PACKAGE_NAME;
     private static final String EXTERNAL_ROOT = "/storage/emulated/0/Android/data/" + PACKAGE_NAME + "/files";
     private static final int MAX_CANDIDATE_DIRS = 100;
-    private static final int MAX_SNAPSHOT_FILES = 7000;
-    private static final int MAX_CAPTURE_FILES = 300;
-    private static final long MAX_FILE_BYTES = 50L * 1024L * 1024L;
-    private static final long MAX_CAPTURE_BYTES = 120L * 1024L * 1024L;
+    private static final int MAX_SNAPSHOT_FILES = 12000;
+    private static final int MAX_CAPTURE_FILES = 1000;
+    private static final long MAX_FILE_BYTES = 80L * 1024L * 1024L;
+    private static final long MAX_CAPTURE_BYTES = 250L * 1024L * 1024L;
     private static final long POLL_MS = 3000L;
     private static final long IDLE_FINALIZE_MS = 18000L;
 
     private static final String[] DIR_HINTS = {
-            "cache", "miniapp", "minigame", "game", "bundle", "package", "resource", "download", "webview"
+            "cache", "miniapp", "minigame", "mini_app", "mini_game", "game", "bundle", "package", "resource", "download", "webview"
+    };
+    private static final String[] WARM_CACHE_HINTS = {
+            "miniapp", "minigame", "mini_app", "mini_game", "game", "bundle", "package",
+            "webview", "cache", "download", "resource"
     };
     private static final String[] BLOCKED_PARTS = {
             "shared_prefs", "sharedpreferences", "cookie", "login", "account", "auth",
@@ -76,6 +82,16 @@ public class MainActivity extends Activity {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private TextView statusView;
     private TextView logView;
+    private Button diagnosticButton;
+    private final StringBuilder logBuffer = new StringBuilder();
+    private volatile boolean diagnosticRunning = false;
+    private volatile int lastCandidateDirCount = 0;
+    private volatile int lastSnapshotCount = 0;
+    private volatile int lastDeltaCount = 0;
+    private volatile int lastWarmCacheCount = 0;
+    private volatile boolean lastDetectedRuntime = false;
+    private volatile String lastRuntimeActivity = "";
+    private volatile String lastRuntimeProcesses = "";
     private Button startButton;
     private Button stopButton;
     private volatile boolean running = false;
@@ -140,6 +156,20 @@ public class MainActivity extends Activity {
         rootButton.setText("检查 Root 授权");
         root.addView(rootButton, new LinearLayout.LayoutParams(-1, -2));
 
+        LinearLayout utilityRow = new LinearLayout(this);
+        utilityRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button copyLogsButton = new Button(this);
+        copyLogsButton.setText("一键复制运行日志");
+        diagnosticButton = new Button(this);
+        diagnosticButton.setText("一键诊断环境");
+        LinearLayout.LayoutParams utilityParams = new LinearLayout.LayoutParams(0, -2, 1f);
+        utilityParams.setMargins(0, 0, dp(6), 0);
+        utilityRow.addView(copyLogsButton, utilityParams);
+        LinearLayout.LayoutParams diagnosticParams = new LinearLayout.LayoutParams(0, -2, 1f);
+        diagnosticParams.setMargins(dp(6), 0, 0, 0);
+        utilityRow.addView(diagnosticButton, diagnosticParams);
+        root.addView(utilityRow, new LinearLayout.LayoutParams(-1, -2));
+
         TextView note = new TextView(this);
         note.setText("导出位置：手机 Download/DouyinMiniGameScout\\n建议先启动监测，再进入小游戏并正常游玩。不同抖音版本的缓存布局可能不同，未命中时会在日志中提示。");
         note.setTextColor(0xFF68758A);
@@ -171,6 +201,8 @@ public class MainActivity extends Activity {
         manualButton.setOnClickListener(v -> beginManualCapture());
         stopButton.setOnClickListener(v -> stopAndExport());
         rootButton.setOnClickListener(v -> checkRootButton());
+        copyLogsButton.setOnClickListener(v -> copyLogsToClipboard());
+        diagnosticButton.setOnClickListener(v -> runDiagnostics());
     }
 
     private void checkRootButton() {
@@ -185,6 +217,163 @@ public class MainActivity extends Activity {
                 toast("未获得 Root，请检查 KernelSU 授权");
             }
         }, "root-check").start();
+    }
+
+    private void copyLogsToClipboard() {
+        String all;
+        synchronized (logBuffer) {
+            all = logBuffer.toString();
+        }
+        if (all.trim().isEmpty()) {
+            toast("当前没有运行日志");
+            return;
+        }
+        ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        if (clipboard == null) {
+            appendLog("复制日志失败：系统剪贴板服务不可用。");
+            return;
+        }
+        clipboard.setPrimaryClip(ClipData.newPlainText("DouyinMiniGameScout 运行日志", all));
+        toast("完整运行日志已复制，可以直接粘贴发送");
+    }
+
+    private void runDiagnostics() {
+        if (diagnosticRunning) return;
+        diagnosticRunning = true;
+        if (diagnosticButton != null) diagnosticButton.setEnabled(false);
+        new Thread(() -> {
+            appendLog("========== 一键诊断开始 ==========");
+            try {
+                String uid = runRoot("id -u", 12).trim();
+                appendLog("诊断 Root UID：" + uid + ("0".equals(uid) ? "（正常）" : "（异常）"));
+
+                String rootsCommand = "for root in " + quote(APP_ROOT) + " " + quote(EXTERNAL_ROOT) +
+                        "; do if [ -d \"$root\" ]; then echo \"ROOT_OK:$root\"; " +
+                        "else echo \"ROOT_MISSING:$root\"; fi; done; " +
+                        "for root in " + quote(APP_ROOT) + " " + quote(EXTERNAL_ROOT) +
+                        "; do if [ -d \"$root\" ]; then find \"$root\" -maxdepth 3 -type d 2>/dev/null; fi; done";
+                String rootInfo = runRoot(rootsCommand, 30);
+                int shownDirs = 0;
+                for (String line : rootInfo.split("\\n")) {
+                    String item = line.trim();
+                    if (item.isEmpty()) continue;
+                    if (item.startsWith("ROOT_")) {
+                        appendLog("诊断 " + item);
+                    } else if (!isBlocked(item) && shownDirs < 24) {
+                        appendLog("应用目录结构：" + item);
+                        shownDirs++;
+                    }
+                }
+
+                List<String> dirs = findCandidateDirs();
+                lastCandidateDirCount = dirs.size();
+                appendLog("诊断候选目录数：" + dirs.size());
+                for (String dir : dirs) appendLog("诊断候选目录：" + dir);
+
+                Map<String, Stamp> files = snapshot(dirs);
+                lastSnapshotCount = files.size();
+                long recentCutoff = System.currentTimeMillis() / 1000L - TimeUnit.DAYS.toSeconds(90);
+                int recentCount = 0;
+                int warmMatchCount = 0;
+                Map<String, Integer> extensions = new LinkedHashMap<>();
+                List<Map.Entry<String, Stamp>> recentFiles = new ArrayList<>();
+                for (Map.Entry<String, Stamp> entry : files.entrySet()) {
+                    String lower = entry.getKey().toLowerCase(Locale.ROOT);
+                    if (entry.getValue().mtime >= recentCutoff) {
+                        recentCount++;
+                        recentFiles.add(entry);
+                    }
+                    if (containsAny(lower, WARM_CACHE_HINTS)) warmMatchCount++;
+                    String name = lower.substring(lower.lastIndexOf('/') + 1);
+                    int dot = name.lastIndexOf('.');
+                    String ext = dot >= 0 ? name.substring(dot) : "[无扩展名]";
+                    Integer count = extensions.get(ext);
+                    extensions.put(ext, count == null ? 1 : count + 1);
+                }
+                lastWarmCacheCount = warmMatchCount;
+                appendLog("诊断扫描统计：目录=" + dirs.size() + "，可读取文件=" + files.size() +
+                        "，最近90天修改=" + recentCount + "，路径命中缓存/小游戏关键词=" + warmMatchCount +
+                        "。（扫描上限 " + MAX_SNAPSHOT_FILES + " 个文件，单文件上限 " +
+                        readableBytes(MAX_FILE_BYTES) + "）");
+
+                for (String dir : dirs) {
+                    int count = 0;
+                    int recent = 0;
+                    for (Map.Entry<String, Stamp> entry : files.entrySet()) {
+                        if (entry.getKey().startsWith(dir + "/")) {
+                            count++;
+                            if (entry.getValue().mtime >= recentCutoff) recent++;
+                        }
+                    }
+                    appendLog("目录统计：" + dir + " | 文件=" + count + " | 最近90天=" + recent);
+                }
+
+                Collections.sort(recentFiles, (a, b) -> Long.compare(b.getValue().mtime, a.getValue().mtime));
+                for (int i = 0; i < Math.min(10, recentFiles.size()); i++) {
+                    Map.Entry<String, Stamp> entry = recentFiles.get(i);
+                    appendLog("近期文件样本：" + readableBytes(entry.getValue().size) + " | " +
+                            new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date(entry.getValue().mtime * 1000L)) +
+                            " | " + entry.getKey());
+                }
+
+                List<Map.Entry<String, Integer>> extList = new ArrayList<>(extensions.entrySet());
+                Collections.sort(extList, (a, b) -> Integer.compare(b.getValue(), a.getValue()));
+                StringBuilder extSummary = new StringBuilder();
+                for (int i = 0; i < Math.min(8, extList.size()); i++) {
+                    if (i > 0) extSummary.append(", ");
+                    extSummary.append(extList.get(i).getKey()).append("=").append(extList.get(i).getValue());
+                }
+                appendLog("文件类型分布：" + (extSummary.length() == 0 ? "无可读取文件" : extSummary.toString()));
+
+                Detection detection = detectMiniGame();
+                appendLog("诊断当前小游戏识别：" + (detection.active ? "检测到运行特征" : "当前未检测到运行特征"));
+                if (!detection.activity.isEmpty()) appendLog("诊断 Activity：" + limitText(detection.activity, 600));
+                if (!detection.processes.isEmpty()) appendLog("诊断进程：" + limitText(detection.processes, 600));
+                appendLog("监测器最近状态：识别=" + lastDetectedRuntime + "，候选目录=" +
+                        lastCandidateDirCount + "，扫描文件=" + lastSnapshotCount +
+                        "，最近一次变化=" + lastDeltaCount + "，近期缓存候选=" + lastWarmCacheCount);
+
+                if (dirs.isEmpty()) {
+                    appendLog("诊断结论：没有找到名称符合筛选条件的候选缓存目录。下一步需根据应用目录结构扩展目录规则。");
+                } else if (files.isEmpty()) {
+                    appendLog("诊断结论：候选目录存在，但没有扫描到符合当前过滤条件的普通文件；请重点检查目录深度、访问权限和文件类型过滤。");
+                } else if (recentCount == 0 && lastDeltaCount == 0) {
+                    appendLog("诊断结论：找到了文件，但没有近期修改记录或实时变化；可能扫描到的是静态缓存目录，而小游戏资源在其他位置。");
+                } else if (warmMatchCount == 0 && lastDeltaCount == 0) {
+                    appendLog("诊断结论：存在文件，但路径没有命中小游戏/WebView/Cache/Download 关键词，当前捕获规则可能没有覆盖实际资源目录。");
+                } else {
+                    appendLog("诊断结论：扫描目录中存在可疑缓存文件；请结合文件样本、运行识别和导出统计继续定位。");
+                }
+            } catch (Exception e) {
+                appendLog("一键诊断失败：" + safeMessage(e));
+            } finally {
+                appendLog("========== 一键诊断结束 ==========");
+                diagnosticRunning = false;
+                mainHandler.post(() -> {
+                    if (diagnosticButton != null) diagnosticButton.setEnabled(true);
+                });
+            }
+        }, "MiniGameScout-Diagnostic").start();
+    }
+
+    private int addRecentCandidates(Map<String, Stamp> target, Map<String, Stamp> current) {
+        long cutoff = System.currentTimeMillis() / 1000L - TimeUnit.DAYS.toSeconds(90);
+        int added = 0;
+        for (Map.Entry<String, Stamp> entry : current.entrySet()) {
+            String path = entry.getKey().toLowerCase(Locale.ROOT);
+            if (entry.getValue().mtime >= cutoff && containsAny(path, WARM_CACHE_HINTS) &&
+                    !isBlocked(path) && !target.containsKey(entry.getKey())) {
+                target.put(entry.getKey(), entry.getValue());
+                added++;
+            }
+        }
+        return added;
+    }
+
+    private static String limitText(String value, int max) {
+        if (value == null) return "";
+        String normalized = value.replaceAll("\\s+", " ").trim();
+        return normalized.length() <= max ? normalized : normalized.substring(0, max) + "…";
     }
 
     private void startMonitoring() {
@@ -222,6 +411,7 @@ public class MainActivity extends Activity {
         String startedAt = "";
         String lastActivity = "";
         String lastProcesses = "";
+        long lastHeartbeat = 0L;
         List<String> dirs = new ArrayList<>();
 
         try {
@@ -233,7 +423,10 @@ public class MainActivity extends Activity {
             for (int i = 0; i < Math.min(10, dirs.size()); i++) appendLog("目录：" + dirs.get(i));
 
             previous = snapshot(dirs);
+            lastCandidateDirCount = dirs.size();
+            lastSnapshotCount = previous.size();
             appendLog("基线扫描完成：当前索引 " + previous.size() + " 个文件。现在切换到抖音并打开小游戏。");
+            if (previous.isEmpty()) appendLog("警告：基线扫描文件数为 0；请在诊断按钮中检查目录结构。");
             setStatus("状态：监测中｜等待识别小游戏");
 
             while (running || exportRequested) {
@@ -250,12 +443,24 @@ public class MainActivity extends Activity {
                 Detection detection = detectMiniGame();
                 lastActivity = detection.activity;
                 lastProcesses = detection.processes;
+                lastDetectedRuntime = detection.active;
+                lastRuntimeActivity = detection.activity;
+                lastRuntimeProcesses = detection.processes;
 
                 Map<String, Stamp> current = snapshot(dirs);
                 Map<String, Stamp> delta = new LinkedHashMap<>();
                 for (Map.Entry<String, Stamp> entry : current.entrySet()) {
                     Stamp old = previous.get(entry.getKey());
                     if (old == null || !old.equals(entry.getValue())) delta.put(entry.getKey(), entry.getValue());
+                }
+                lastCandidateDirCount = dirs.size();
+                lastSnapshotCount = current.size();
+                lastDeltaCount = delta.size();
+                if (now - lastHeartbeat >= 15000L) {
+                    appendLog("监测心跳：候选目录=" + dirs.size() + "，可读取文件=" + current.size() +
+                            "，本轮变化=" + delta.size() + "，识别小游戏=" + detection.active +
+                            "，手动模式=" + forceCaptureMode);
+                    lastHeartbeat = now;
                 }
 
                 if (detection.active || forceCaptureMode) {
@@ -264,17 +469,9 @@ public class MainActivity extends Activity {
                         sessionActive = true;
                         startedAt = nowIso();
                         changed.clear();
-                        long warmCutoff = System.currentTimeMillis() / 1000L - TimeUnit.DAYS.toSeconds(30);
-                        String[] warmHints = {"miniapp", "minigame", "game", "bundle", "package", "webview"};
-                        int warmCount = 0;
-                        for (Map.Entry<String, Stamp> entry : current.entrySet()) {
-                            String lowerPath = entry.getKey().toLowerCase(Locale.ROOT);
-                            if (entry.getValue().mtime >= warmCutoff && containsAny(lowerPath, warmHints)) {
-                                changed.put(entry.getKey(), entry.getValue());
-                                warmCount++;
-                            }
-                        }
-                        appendLog("近期缓存兜底：纳入最近30天内小游戏/WebView相关文件 " + warmCount + " 项；后续继续记录实时变化。");
+                        int warmCount = addRecentCandidates(changed, current);
+                        lastWarmCacheCount = warmCount;
+                        appendLog("近期缓存兜底：纳入最近90天内 Cache/Download/WebView/小游戏相关文件 " + warmCount + " 项。");
                         appendLog("已识别到抖音小游戏运行特征，开始记录缓存变化。");
                         setStatus("状态：已识别小游戏｜正在捕获");
                     }
@@ -291,9 +488,19 @@ public class MainActivity extends Activity {
                 }
 
                 if (exportRequested) {
+                    if (sessionActive || detection.active || forceCaptureMode) {
+                        changed.putAll(delta);
+                        if (changed.isEmpty()) {
+                            int fallback = addRecentCandidates(changed, current);
+                            lastWarmCacheCount = fallback;
+                            if (fallback > 0) appendLog("停止时补充近期缓存候选：" + fallback + " 项。");
+                        }
+                    }
+                    appendLog("停止前最终扫描：候选目录=" + dirs.size() + "，文件=" + current.size() +
+                            "，本轮变化=" + delta.size() + "，累计候选=" + changed.size());
                     if (!changed.isEmpty()) exportCapture(changed, lastActivity, lastProcesses,
                             startedAt.isEmpty() ? nowIso() : startedAt);
-                    else appendLog("当前会话没有捕获到可导出的文件变化。");
+                    else appendLog("当前会话没有可导出的文件。请点击“一键诊断环境”，定位候选目录和文件扫描问题。");
                     changed.clear();
                     sessionActive = false;
                     exportRequested = false;
@@ -444,6 +651,8 @@ public class MainActivity extends Activity {
             return;
         }
 
+        appendLog("开始导出候选文件：" + files.size() + " 项；单文件上限 " + readableBytes(MAX_FILE_BYTES) +
+                "，总量上限 " + readableBytes(MAX_CAPTURE_BYTES) + "，最多 " + MAX_CAPTURE_FILES + " 项。");
         List<Map.Entry<String, Stamp>> sorted = new ArrayList<>(files.entrySet());
         Collections.sort(sorted, (a, b) -> {
             boolean ap = containsAny(a.getKey().toLowerCase(Locale.ROOT),
@@ -457,23 +666,29 @@ public class MainActivity extends Activity {
         JSONArray manifest = new JSONArray();
         long total = 0L;
         int copied = 0;
+        int attempted = 0;
+        int failedCopy = 0;
+        int skipped = 0;
         try {
             for (Map.Entry<String, Stamp> entry : sorted) {
                 if (copied >= MAX_CAPTURE_FILES || total >= MAX_CAPTURE_BYTES) break;
                 String source = entry.getKey();
                 Stamp sig = entry.getValue();
-                if (isBlocked(source) || sig.size > MAX_FILE_BYTES) continue;
+                if (isBlocked(source) || sig.size > MAX_FILE_BYTES) { skipped++; continue; }
                 String relative = relativePath(source);
-                if (relative.isEmpty()) continue;
+                if (relative.isEmpty()) { skipped++; continue; }
                 File target = new File(stage, relative);
                 File parent = target.getParentFile();
-                if (parent != null && !parent.mkdirs() && !parent.isDirectory()) continue;
+                if (parent != null && !parent.mkdirs() && !parent.isDirectory()) { skipped++; continue; }
+                attempted++;
                 if (!copyRootFile(source, target)) {
+                    failedCopy++;
                     target.delete();
                     continue;
                 }
                 long actual = target.length();
                 if (actual <= 0 && sig.size > 0) {
+                    failedCopy++;
                     target.delete();
                     continue;
                 }
@@ -489,14 +704,15 @@ public class MainActivity extends Activity {
             }
 
             if (copied == 0) {
-                appendLog("捕獲到變動線索，但可讀取文件为 0；可能是缓存权限、路径或文件格式限制。");
+                appendLog("复制统计：尝试读取=" + attempted + "，读取失败=" + failedCopy + "，跳过=" + skipped + "，成功=0。");
+                appendLog("捕获到文件线索，但可读取文件为 0；可能是缓存权限、路径或文件格式限制。");
                 deleteRecursively(stage);
                 return;
             }
 
             JSONObject report = new JSONObject();
             report.put("tool", "DouyinMiniGameScout");
-            report.put("version", "0.3.0-android-root");
+            report.put("version", "0.3.2-android-root");
             report.put("package", PACKAGE_NAME);
             report.put("started_local", startedAt);
             report.put("finished_local", nowIso());
@@ -515,6 +731,7 @@ public class MainActivity extends Activity {
             zipDirectory(stage, zip);
             Uri saved = publishToDownloads(zip, baseName + ".zip");
             if (saved != null) {
+                appendLog("复制统计：尝试读取=" + attempted + "，读取失败=" + failedCopy + "，跳过=" + skipped + "，成功=" + copied + "。");
                 appendLog("导出成功：" + baseName + ".zip");
                 appendLog("保存位置：Download/DouyinMiniGameScout/");
                 appendLog("本包文件数：" + copied + "，大小：" + readableBytes(zip.length()));
@@ -702,10 +919,15 @@ public class MainActivity extends Activity {
     }
 
     private void appendLog(String message) {
+        String time = new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date());
+        String line = "[" + time + "] " + message + "\n";
+        synchronized (logBuffer) {
+            logBuffer.append(line);
+            if (logBuffer.length() > 180000) logBuffer.delete(0, logBuffer.length() - 140000);
+        }
         mainHandler.post(() -> {
             if (logView == null) return;
-            String time = new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date());
-            logView.append("[" + time + "] " + message + "\n");
+            logView.append(line);
         });
     }
 
