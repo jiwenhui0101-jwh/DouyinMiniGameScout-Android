@@ -73,9 +73,9 @@ jobs:
       - name: Prepare APK and checksum
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/DouyinMiniGameScout-0.4.0-debug.apk
-          sha256sum dist/DouyinMiniGameScout-0.4.0-debug.apk > dist/SHA256SUMS.txt
-          test -s dist/DouyinMiniGameScout-0.4.0-debug.apk
+          cp app/build/outputs/apk/debug/app-debug.apk dist/DouyinMiniGameScout-0.4.1-debug.apk
+          sha256sum dist/DouyinMiniGameScout-0.4.1-debug.apk > dist/SHA256SUMS.txt
+          test -s dist/DouyinMiniGameScout-0.4.1-debug.apk
           ls -lh dist/
 
       - name: Upload APK artifact
@@ -91,10 +91,10 @@ jobs:
           tag_name: scout-apk-${{ github.run_number }}
           name: "DouyinMiniGameScout Android APK ${{ github.run_number }}"
           body: |
-            Android debug APK for DouyinMiniGameScout 0.4.0.
+            Android debug APK for DouyinMiniGameScout 0.4.1.
             Grant Root permission with KernelSU/Magisk. See README for usage and limitations.
           prerelease: true
           make_latest: false
           files: |
-            dist/DouyinMiniGameScout-0.4.0-debug.apk
+            dist/DouyinMiniGameScout-0.4.1-debug.apk
             dist/SHA256SUMS.txt
