@@ -57,7 +57,7 @@ class MainActivity : Activity() {
         }
         val history = Logger.readExisting()
         if (history.isNotBlank()) logView.text = history
-        Logger.log("DouyinMiniGameScout 0.5.4 已启动。")
+        Logger.log("DouyinMiniGameScout 0.5.5 已启动。")
         Logger.log("统一 RootShell：先检查 su，再用 3 秒轮询与 2 秒去抖监控 launchcache。")
         Logger.log("本工具不申请 INTERNET，不上传缓存；源目录只读，复制到 Download。")
         renderStatus()
