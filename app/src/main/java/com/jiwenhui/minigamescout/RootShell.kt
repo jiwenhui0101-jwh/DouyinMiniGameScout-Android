@@ -32,7 +32,7 @@ object RootShell {
 
     private fun isUidZero(result: RootResult): Boolean {
         if (!result.success) return false
-        return Regex("""(?:^|\\s)uid=0(?:\\(|\\s|$)""")
+        return Regex("""(?:^|\s)uid=0(?:\(|\s|$)""")
             .containsMatchIn(result.stdout + "\n" + result.stderr)
     }
 
@@ -119,19 +119,20 @@ object RootShell {
 
         var process: Process? = null
         try {
-            process = ProcessBuilder("/system/bin/sh", "-c", script)
+            val started = ProcessBuilder("/system/bin/sh", "-c", script)
                 .redirectErrorStream(true)
                 .start()
+            process = started
             val reader = Thread({
                 try {
-                    val output = process.inputStream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
+                    val output = started.inputStream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
                     output.lineSequence().filter { it.isNotBlank() }.forEach { Logger.log("环境：$it") }
                 } catch (_: Exception) {
                 }
             }, "scout-root-env").apply { isDaemon = true }
             reader.start()
-            if (!process.waitFor(3, TimeUnit.SECONDS)) {
-                process.destroyForcibly()
+            if (!started.waitFor(3, TimeUnit.SECONDS)) {
+                started.destroyForcibly()
                 Logger.log("普通权限环境诊断超时。")
             }
             reader.join(1_000L)
