@@ -88,7 +88,7 @@ object Exporter {
                 .put("timed_out", result.timedOut)
 
             val writeScript = "OUT=\$1\nJSON=\$2\nprintf '%s' \"\$JSON\" > \"\$OUT/manifest.json\"\n"
-            val writeManifest = RootShell.runScript(writeScript, listOf(outputDir, manifest.toString()), Config.CMD_TIMEOUT_MS)
+            val writeManifest = RootShell.runScript(writeScript, listOf(outputDir, manifest.toString()), Config.CMD_TIMEOUT_MS, requireDouyinBdp = true)
             if (!writeManifest.success) {
                 Logger.log("manifest.json 写入失败：exit=" + writeManifest.exitCode +
                     " timedOut=" + writeManifest.timedOut + " stderr=" + writeManifest.stderr)
