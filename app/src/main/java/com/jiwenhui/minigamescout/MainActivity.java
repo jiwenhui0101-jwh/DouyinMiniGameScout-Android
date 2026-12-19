@@ -102,6 +102,7 @@ public class MainActivity extends Activity {
     private Button startButton;
     private Button stopButton;
     private volatile boolean running = false;
+    private volatile String suBinaryPath = "";
     private volatile boolean exportRequested = false;
     private volatile boolean forceCaptureMode = false;
     private Thread monitorThread;
@@ -253,6 +254,7 @@ public class MainActivity extends Activity {
             try {
                 String uid = runRoot("id -u", 12).trim();
                 appendLog("诊断 Root UID：" + uid + ("0".equals(uid) ? "（正常）" : "（异常）"));
+                appendLog("诊断 Root 可执行文件：" + suBinaryPath);
 
                 String rootsCommand = "for root in " + quote(APP_ROOT) + " " + quote(EXTERNAL_ROOT) +
                         "; do if [ -d \"$root\" ]; then echo \"ROOT_OK:$root\"; " +
@@ -467,7 +469,7 @@ public class MainActivity extends Activity {
             };
             StringBuilder command = new StringBuilder("exec ").append(quote(inotifyBinaryOnDevice));
             for (String root : roots) command.append(" ").append(quote(root));
-            Process watcher = new ProcessBuilder("su", "-c", command.toString())
+            Process watcher = new ProcessBuilder(resolveSuBinary(), "-c", command.toString())
                     .redirectErrorStream(true).start();
             inotifyProcess = watcher;
             inotifyReaderThread = new Thread(() -> {
@@ -991,7 +993,7 @@ public class MainActivity extends Activity {
     private boolean copyRootFile(String source, File destination) {
         Process process = null;
         try {
-            process = new ProcessBuilder("su", "-c", "cat " + quote(source)).start();
+            process = new ProcessBuilder(resolveSuBinary(), "-c", "cat " + quote(source)).start();
             try (InputStream in = process.getInputStream();
                  OutputStream out = new FileOutputStream(destination)) {
                 byte[] buffer = new byte[64 * 1024];
@@ -1081,8 +1083,48 @@ public class MainActivity extends Activity {
         }
     }
 
+    private String resolveSuBinary() throws Exception {
+        if (!suBinaryPath.isEmpty()) {
+            File cached = new File(suBinaryPath);
+            if (cached.isFile() && cached.canExecute()) return suBinaryPath;
+            suBinaryPath = "";
+        }
+
+        String[] candidates = {
+                "/system/bin/su",
+                "/system/xbin/su",
+                "/sbin/su",
+                "/debug_ramdisk/su",
+                "/vendor/bin/su",
+                "/data/adb/ksu/bin/su"
+        };
+        for (String candidate : candidates) {
+            File file = new File(candidate);
+            if (file.isFile() && file.canExecute()) {
+                suBinaryPath = candidate;
+                appendLog("Root 可执行文件定位成功：" + candidate);
+                return candidate;
+            }
+        }
+
+        String path = System.getenv("PATH");
+        if (path != null) {
+            for (String dir : path.split(":")) {
+                if (dir == null || dir.isEmpty()) continue;
+                File file = new File(dir, "su");
+                if (file.isFile() && file.canExecute()) {
+                    suBinaryPath = file.getAbsolutePath();
+                    appendLog("Root 可执行文件定位成功（PATH）：" + suBinaryPath);
+                    return suBinaryPath;
+                }
+            }
+        }
+
+        throw new Exception("找不到可执行的 su。已检查 /system/bin/su、/system/xbin/su、/sbin/su、/debug_ramdisk/su、/vendor/bin/su、/data/adb/ksu/bin/su 及应用 PATH。请检查 KernelSU 安装状态。");
+    }
+
     private String runRoot(String command, int timeoutSeconds) throws Exception {
-        Process process = new ProcessBuilder("su", "-c", command).redirectErrorStream(true).start();
+        Process process = new ProcessBuilder(resolveSuBinary(), "-c", command).redirectErrorStream(true).start();
         ByteArrayOutputStream output = new ByteArrayOutputStream();
         Thread reader = new Thread(() -> {
             try (InputStream in = process.getInputStream()) {
