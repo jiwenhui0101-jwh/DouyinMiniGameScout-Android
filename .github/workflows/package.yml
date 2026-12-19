@@ -34,7 +34,9 @@ jobs:
           java-version: '17'
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
 
       - name: Accept Android SDK licenses and install components
         run: |
@@ -74,7 +76,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: scout-apk-${{ github.run_number }}
-          name: DouyinMiniGameScout Android APK #${{ github.run_number }}
+          name: "DouyinMiniGameScout Android APK ${{ github.run_number }}"
           body: |
             Android debug APK for DouyinMiniGameScout 0.3.0.
             Grant Root permission with KernelSU/Magisk. See README for usage and limitations.
