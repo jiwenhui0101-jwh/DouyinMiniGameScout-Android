@@ -321,7 +321,7 @@ public class MainActivity extends Activity {
     private List<String> findCandidateDirs() throws Exception {
         StringBuilder cmd = new StringBuilder();
         cmd.append("for root in ").append(quote(APP_ROOT)).append(" ").append(quote(EXTERNAL_ROOT)).append("; do ");
-        cmd.append("[ -d \"$root\" ] && find \"$root\" -maxdepth 6 -type d 2>/dev/null; done");
+        cmd.append("if [ -d \"$root\" ]; then find \"$root\" -maxdepth 6 -type d 2>/dev/null; fi; done; true");
         String output = runRoot(cmd.toString(), 45);
         Set<String> found = new LinkedHashSet<>();
         for (String raw : output.split("\\n")) {
