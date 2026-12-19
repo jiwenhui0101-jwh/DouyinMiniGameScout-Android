@@ -182,14 +182,14 @@ object RootShell {
             val uidZero = isUidZero(result)
             val accessible = result.stdout.contains("__SCOUT_BDP_ACCESS_OK__")
             Logger.log(
-                "BDP 策略探测 [\${candidate.name}] => exit=\${result.exitCode}, " +
-                    "timedOut=\${result.timedOut}, uid0=$uidZero, accessible=$accessible, " +
-                    "stdout=\${result.stdout.trim().take(180)}, " +
-                    "stderr=\${result.stderr.trim().take(180)}"
+                "BDP 策略探测 [${candidate.name}] => exit=${result.exitCode}, " +
+                    "timedOut=${result.timedOut}, uid0=$uidZero, accessible=$accessible, " +
+                    "stdout=${result.stdout.trim().take(180)}, " +
+                    "stderr=${result.stderr.trim().take(180)}"
             )
             if (uidZero && accessible) {
                 selectedStrategy = candidate.name
-                Logger.log("Root UID 0 与 BDP 目录访问均已确认，采用：\${candidate.name}")
+                Logger.log("Root UID 0 与 BDP 目录访问均已确认，采用：${candidate.name}")
                 return candidate
             }
         }
@@ -226,7 +226,7 @@ object RootShell {
             command,
             includeNamespaceModes = requireDouyinBdp
         ).firstOrNull { it.name == chosen.name }
-            ?: return RootResult(127, "", "Root 入口配置丢失：\${chosen.name}", false)
+            ?: return RootResult(127, "", "Root 入口配置丢失：${chosen.name}", false)
         // A file permission error must not invalidate an already verified su entry.
         return executeCandidate(actual, null, timeoutMs)
     }
@@ -261,7 +261,7 @@ object RootShell {
             command,
             includeNamespaceModes = requireDouyinBdp
         ).firstOrNull { it.name == chosen.name }
-            ?: return RootResult(127, "", "Root 入口配置丢失：\${chosen.name}", false)
+            ?: return RootResult(127, "", "Root 入口配置丢失：${chosen.name}", false)
         // stdin is inherited through su/nsenter; run only after the read-only probe.
         return executeCandidate(actual, script, timeoutMs)
     }
