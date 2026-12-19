@@ -53,8 +53,13 @@ def find_dirs():
     for d in (f"{APP}/app_webview/Default/Cache",
               f"{APP}/app_webview/Default/Code Cache",
               f"{APP}/app_webview/Default/Service Worker/CacheStorage"):
-        if not blocked(d) and su(f"[ -d {shlex.quote(d)} ] || exit 1", 5) == "":
+        if blocked(d):
+            continue
+        try:
+            su(f"[ -d {shlex.quote(d)} ]", 5)
             found.add(d)
+        except Exception:
+            pass
     return sorted(found, key=lambda x: (x.count("/"), x))[:100]
 
 def snapshot(dirs, depth=7):
@@ -160,6 +165,11 @@ def main():
                 last_active = now
                 if not active_session:
                     active_session, started, changed = True, datetime.now().astimezone().isoformat(timespec="seconds"), {}
+                    # Include recent files in explicitly named mini-app/game package folders on warm launches.
+                    cutoff = int(time.time()) - 30 * 86400
+                    for path, meta in cur.items():
+                        if meta[1] >= cutoff and re.search(r"miniapp|minigame|game|bundle|package", path, re.I):
+                            changed[path] = meta
                     print("[DETECTED] Douyin mini-app/game runtime detected:", started)
                 changed.update(delta)
                 if delta: print(f"[CAPTURE] {len(delta)} files changed; total candidates {len(changed)}")
