@@ -162,8 +162,8 @@ class MonitorService : Service() {
             "for x in \"\$d\"/appid_*; do",
             "  [ -d \"\$x\" ] || continue",
             "  name=\$(basename \"\$x\")",
-            "  mtime=\$(stat -c %Y \"\$x\" 2>/dev/null) || exit 3",
-            "  [ -n \"\$mtime\" ] || exit 4",
+            "  mtime=\$(find \"\$x\" -maxdepth 5 -print | xargs stat -c %Y 2>/dev/null | awk 'BEGIN { m=0 } \$1 > m { m=\$1 } END { print m }')",
+            "  [ -n \"\$mtime\" ] && [ \"\$mtime\" -gt 0 ] || exit 4",
             "  printf '%s|%s\\n' \"\$name\" \"\$mtime\"",
             "done"
         ).joinToString("\n")
