@@ -152,7 +152,7 @@ class MainActivity : Activity() {
         Thread({
             val id = RootShell.checkRoot(Config.CMD_TIMEOUT_MS)
             logRootResult("Root UID 0 验证", id)
-            val granted = id.success && Regex("""(?:^|\\s)uid=0(?:\\(|\\s|$)""")
+            val granted = id.success && Regex("""(?:^|\s)uid=0(?:\(|\s|$)""")
                 .containsMatchIn(id.stdout + "\n" + id.stderr)
 
             if (!granted) {
