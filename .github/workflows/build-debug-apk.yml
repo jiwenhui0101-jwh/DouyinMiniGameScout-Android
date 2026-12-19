@@ -39,19 +39,45 @@ jobs:
       - name: Build debug APK
         run: gradle assembleDebug --no-daemon --stacktrace
 
-      - name: Verify APK and permissions
+      - name: Verify APK metadata, manifest permissions and checksum
+        id: verify
+        shell: bash
         run: |
-          test -s app/build/outputs/apk/debug/app-debug.apk
-          if grep -q 'android.permission.INTERNET' app/src/main/AndroidManifest.xml; then
-            echo "Unexpected INTERNET permission found"
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
+          test -s "$APK"
+          test -x "$AAPT"
+
+          PACKAGE_LINE="$("$AAPT" dump badging "$APK" | grep -m1 "^package:")"
+          ACTUAL_CODE="$(printf '%s\n' "$PACKAGE_LINE" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p")"
+          ACTUAL_NAME="$(printf '%s\n' "$PACKAGE_LINE" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")"
+          EXPECTED_CODE="$(sed -nE 's/^[[:space:]]*versionCode[[:space:]]+([0-9]+).*/\1/p' app/build.gradle | head -n1)"
+          EXPECTED_NAME="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]+"([^"]+)".*/\1/p' app/build.gradle | head -n1)"
+
+          test -n "$ACTUAL_CODE"
+          test -n "$ACTUAL_NAME"
+          test "$ACTUAL_CODE" = "$EXPECTED_CODE"
+          test "$ACTUAL_NAME" = "$EXPECTED_NAME"
+
+          PERMISSIONS="$("$AAPT" dump permissions "$APK")"
+          if printf '%s\n' "$PERMISSIONS" | grep -Fq "android.permission.INTERNET"; then
+            echo "Unexpected INTERNET permission found in the built APK"
             exit 1
           fi
-          ls -lh app/build/outputs/apk/debug/app-debug.apk
+
+          SHA256="$(sha256sum "$APK" | awk '{print $1}')"
+          echo "version_name=$ACTUAL_NAME" >> "$GITHUB_OUTPUT"
+          echo "version_code=$ACTUAL_CODE" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
+          echo "Verified APK versionName=$ACTUAL_NAME versionCode=$ACTUAL_CODE"
+          echo "SHA256=$SHA256"
+          ls -lh "$APK"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: app-debug
+          name: app-debug-v${{ steps.verify.outputs.version_name }}-vc${{ steps.verify.outputs.version_code }}
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30
 
@@ -59,11 +85,14 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: scout-apk-${{ github.run_number }}
-          name: "DouyinMiniGameScout 0.5.12 build ${{ github.run_number }}"
+          name: "DouyinMiniGameScout ${{ steps.verify.outputs.version_name }} build ${{ github.run_number }}"
           body: |
-            DouyinMiniGameScout 0.5.12 debug APK.
-            Root probe restores the 0.4.x historical su resolver paths (/system, /debug_ramdisk, /vendor, /data/adb/ksu/bin), enumerates PATH entries, tests direct and shell-exec invocation of the KernelSU private su path, and records file visibility and per-entry stdout/stderr/exit diagnostics, and stops all privileged scans until UID 0 is verified.
-            Recursive launchcache change detection, AppID debounce, scoped local export, SAF folder picker, no INTERNET permission.
+            Verified DouyinMiniGameScout debug APK.
+            versionName: ${{ steps.verify.outputs.version_name }}
+            versionCode: ${{ steps.verify.outputs.version_code }}
+            SHA-256: ${{ steps.verify.outputs.sha256 }}
+
+            APK metadata is extracted from the built APK itself. The release is published only after metadata matches app/build.gradle and the built APK is verified to have no INTERNET permission.
           prerelease: true
           make_latest: false
           files: app/build/outputs/apk/debug/app-debug.apk
