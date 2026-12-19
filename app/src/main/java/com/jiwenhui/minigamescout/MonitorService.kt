@@ -117,7 +117,14 @@ class MonitorService : Service() {
         val handler = Handler(thread.looper)
         workerHandler = handler
         handler.post {
-            runRootDiagnostics()
+            if (!runRootDiagnostics()) {
+                started = false
+                Logger.log("Root 未确认，已阻止 launchcache 基线扫描、轮询和导出。")
+                publishStatus("Root 未就绪")
+                stopSelf()
+                return@post
+            }
+
             val initial = scanLaunchCache()
             if (initial != null) {
                 lastSeenMtime.clear()
@@ -132,19 +139,28 @@ class MonitorService : Service() {
         }
     }
 
-    private fun runRootDiagnostics() {
-        val id = RootShell.run("id", Config.CMD_TIMEOUT_MS)
-        logCommandResult("su -c 'id'", id)
-        rootState = if (id.success && id.stdout.contains("uid=0")) "已授权 UID 0" else "未确认 UID 0"
+    private fun runRootDiagnostics(): Boolean {
+        val id = RootShell.checkRoot(Config.CMD_TIMEOUT_MS)
+        logCommandResult("Root UID 0 验证", id)
+        val granted = id.success && Regex("""(?:^|\\s)uid=0(?:\\(|\\s|$)""")
+            .containsMatchIn(id.stdout + "\n" + id.stderr)
+        if (!granted) {
+            rootState = "SU 入口未生效"
+            RootShell.logEnvironmentDiagnostics(Process.myUid(), packageName)
+            Logger.log("Root 未确认：不会继续调用 getenforce 或访问 launchcache。")
+            return false
+        }
 
+        rootState = "已授权 UID 0"
         val selinux = RootShell.run("getenforce", Config.CMD_TIMEOUT_MS)
-        logCommandResult("getenforce", selinux)
+        logCommandResult("getenforce（Root）", selinux)
 
         val directory = RootShell.run("ls -ld " + RootShell.shellQuote(Config.LAUNCH_DIR), Config.CMD_TIMEOUT_MS)
         logCommandResult("ls -ld " + Config.LAUNCH_DIR, directory)
         if (!directory.success) {
-            Logger.log("launchcache 目录不存在或不可访问：" + Config.LAUNCH_DIR)
+            Logger.log("Root 已确认，但 launchcache 目录当前不存在或不可访问：" + Config.LAUNCH_DIR)
         }
+        return true
     }
 
     private fun logCommandResult(name: String, result: RootResult) {
