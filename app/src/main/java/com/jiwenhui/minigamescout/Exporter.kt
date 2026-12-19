@@ -68,6 +68,7 @@ object Exporter {
         if (result.timedOut) errors.put("命令超时：已终止执行，可能只完成部分复制。")
         if (result.exitCode != 0) errors.put("Root 命令退出码：" + result.exitCode)
 
+        var manifestWritten = false
         if (outputDir.isNotBlank()) {
             when {
                 outputDir.startsWith("/storage/emulated/0/Download/") ->
@@ -93,13 +94,14 @@ object Exporter {
                 Logger.log("manifest.json 写入失败：exit=" + writeManifest.exitCode +
                     " timedOut=" + writeManifest.timedOut + " stderr=" + writeManifest.stderr)
             } else {
+                manifestWritten = true
                 Logger.log("manifest.json 已写入。")
             }
         } else {
             Logger.log("导出脚本没有返回输出目录。exit=" + result.exitCode + " timedOut=" + result.timedOut)
         }
 
-        val success = result.success && outputDir.isNotBlank()
+        val success = result.success && outputDir.isNotBlank() && manifestWritten
         if (success) Logger.log("AppID=$appId 导出完成：" + outputDir)
         else Logger.log("AppID=$appId 导出未完整成功，请检查以上 stderr 和错误记录。")
         return ExportOutcome(success, appId, outputDir, result.timedOut)
