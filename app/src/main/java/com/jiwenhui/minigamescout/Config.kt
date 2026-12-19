@@ -3,7 +3,8 @@ package com.jiwenhui.minigamescout
 object Config {
     const val DOUYIN_PKG = "com.ss.android.ugc.aweme"
     const val BASE = "/data/user/0/" + DOUYIN_PKG
-    const val LAUNCH_DIR = BASE + "/files/bdp/launchcache"
+    const val BDP_DIR = BASE + "/files/bdp"
+    const val LAUNCH_DIR = BDP_DIR + "/launchcache"
     const val OUT_BASE = "/sdcard/Download/DouyinMiniGameCache"
     const val POLL_MS = 3_000L
     const val DEBOUNCE_MS = 2_000L
