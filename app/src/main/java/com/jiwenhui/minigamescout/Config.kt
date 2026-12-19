@@ -8,6 +8,7 @@ object Config {
     const val POLL_MS = 3_000L
     const val DEBOUNCE_MS = 2_000L
     const val CMD_TIMEOUT_MS = 15_000L
+    const val EXPORT_TIMEOUT_MS = 90_000L
     const val NOTIFICATION_CHANNEL_ID = "douyin_minigame_monitor"
     const val NOTIFICATION_ID = 4107
     const val APPID_PATTERN = "^[A-Za-z0-9_]{1,64}$"
