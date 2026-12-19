@@ -161,7 +161,7 @@ class MonitorService : Service() {
             [ -d "${'$'}d" ] || exit 0
             for x in "${'$'}d"/appid_*; do
                 [ -d "${'$'}x" ] || continue
-                printf "%s|%s\\n" "${'$'}(basename "${'$'}x")" "${'$'}(stat -c %Y "${'$'}x" 2>/dev/null)"
+                printf "%s|%s\n" "${'$'}(basename "${'$'}x")" "${'$'}(stat -c %Y "${'$'}x" 2>/dev/null)"
             done
         """.trimIndent()
         val result = RootShell.run(command, Config.CMD_TIMEOUT_MS)
