@@ -63,6 +63,7 @@ object RootShell {
             direct +
             listOf(
                 Launch("shell wrapper -> PATH su", listOf("/system/bin/sh", "-c", "exec su -c $quotedCommand")),
+                Launch("shell wrapper -> KernelSU private su", listOf("/system/bin/sh", "-c", "exec /data/adb/ksu/bin/su -c $quotedCommand")),
                 Launch("shell wrapper -> /system/bin/su", listOf("/system/bin/sh", "-c", "exec /system/bin/su -c $quotedCommand"))
             )
     }
@@ -210,7 +211,7 @@ object RootShell {
             if (process?.isAlive == true) process.destroyForcibly()
         }
 
-        Logger.log("Root 探测恢复 0.4.x 历史入口：system、xbin、sbin、debug_ramdisk、vendor、KernelSU 私有目录及完整 PATH；另保留 shell wrapper。每个入口必须实际返回 UID 0 才会被采用。")
+        Logger.log("Root 探测恢复 0.4.x 历史入口：system、xbin、sbin、debug_ramdisk、vendor、KernelSU 私有目录及完整 PATH；另保留 PATH、system 和 KernelSU 私有 su 的 shell exec wrapper。每个入口必须实际返回 UID 0 才会被采用。")
         Logger.log("不会创建或复制 su，也不会在 UID 0 验证前扫描或导出抖音目录。")
     }
 
