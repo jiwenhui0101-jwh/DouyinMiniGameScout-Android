@@ -2,7 +2,7 @@
 
 APPID="$1"
 MTIME="$2"
-BASE="/data/data/com.ss.android.ugc.aweme"
+BASE="/data/user/0/com.ss.android.ugc.aweme"
 
 case "$APPID" in
     ""|*[!A-Za-z0-9_]*)
