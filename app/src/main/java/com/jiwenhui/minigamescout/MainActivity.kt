@@ -58,7 +58,17 @@ class MainActivity : Activity() {
         }
         val history = Logger.readExisting()
         if (history.isNotBlank()) logView.text = history
-        Logger.log("DouyinMiniGameScout 0.5.10 已启动。")
+        val packageInfo = try {
+    @Suppress("DEPRECATION")
+    packageManager.getPackageInfo(packageName, 0)
+} catch (error: Exception) {
+    Logger.log("读取安装包版本失败：" + (error.message ?: error.javaClass.simpleName))
+    null
+}
+val versionName = packageInfo?.versionName ?: "unknown"
+val versionCode = packageInfo?.longVersionCode ?: -1L
+Logger.log("DouyinMiniGameScout $versionName（versionCode=$versionCode）已启动。")
+Logger.log("版本信息直接读取自 Android 已安装 APK，不使用硬编码版本文字。")
         Logger.log("Root 探测恢复 0.4.x 历史 su 路径并枚举 PATH；UID 0 未确认时不会执行目录扫描或导出。")
         Logger.log("KernelSU 默认采用主动授权：不会因本应用调用 su 自动弹出授权框，需在管理器超级用户列表手动允许。")
         Logger.log("本工具不申请 INTERNET，不上传缓存；源目录只读，复制到 Download。")
@@ -178,12 +188,13 @@ class MainActivity : Activity() {
             logRootResult("getenforce（Root）", selinux)
 
             val listing = RootShell.run(
-                "ls -ld " + RootShell.shellQuote(Config.LAUNCH_DIR),
-                Config.CMD_TIMEOUT_MS
+                "ls -ld " + RootShell.shellQuote(Config.BDP_DIR),
+                Config.CMD_TIMEOUT_MS,
+                requireDouyinBdp = true
             )
-            logRootResult("ls -ld " + Config.LAUNCH_DIR, listing)
+            logRootResult("BDP 目录访问（KernelSU mount-master 优先）", listing)
             if (!listing.success) {
-                Logger.log("Root 已通过，但 launchcache 路径当前不存在或不可访问；这与 su 入口故障分开处理。")
+                Logger.log("Root 已通过，但 BDP 目录访问探测失败；监控服务仍会单独验证并停止不安全扫描。")
             }
 
             runOnUiThread {
