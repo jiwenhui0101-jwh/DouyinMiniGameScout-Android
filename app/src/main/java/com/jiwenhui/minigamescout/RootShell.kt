@@ -55,7 +55,7 @@ object RootShell {
                     continue
                 }
                 val output = process.inputStream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }.trim()
-                val rootGranted = process.exitValue() == 0 && Regex("""(?:^|\\s)uid=0(?:\\(|\\s|$)""").containsMatchIn(output)
+                val rootGranted = process.exitValue() == 0 && Regex("""(?:^|\s)uid=0(?:\(|\s|$)""").containsMatchIn(output)
                 Logger.log("Root 探测 [${candidate.name}] => exit=${process.exitValue()}, output=${output.take(180)}")
                 if (rootGranted) {
                     selectedStrategy = candidate.name
