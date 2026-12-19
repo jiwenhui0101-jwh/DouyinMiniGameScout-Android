@@ -57,8 +57,8 @@ class MainActivity : Activity() {
         }
         val history = Logger.readExisting()
         if (history.isNotBlank()) logView.text = history
-        Logger.log("DouyinMiniGameScout 0.5.2 已启动。")
-        Logger.log("统一 RootShell：先检查 su，再用 1.5 秒轮询与 2 秒去抖监控 launchcache。")
+        Logger.log("DouyinMiniGameScout 0.5.3 已启动。")
+        Logger.log("统一 RootShell：先检查 su，再用 3 秒轮询与 2 秒去抖监控 launchcache。")
         Logger.log("本工具不申请 INTERNET，不上传缓存；源目录只读，复制到 Download。")
         renderStatus()
     }
@@ -98,7 +98,7 @@ class MainActivity : Activity() {
         addButton(root, "请求 Root", ::requestRoot)
         addButton(root, "开始监控", ::startMonitoring)
         addButton(root, "停止监控", ::stopMonitoring)
-        addButton(root, "打开导出目录", ::openExportDirectory)
+        addButton(root, "选择/查看导出目录", ::openExportDirectory)
         addButton(root, "加入电池优化白名单", ::requestBatteryWhitelist)
 
         val utilityRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
