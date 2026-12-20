@@ -22,7 +22,7 @@ jobs:
 
       - name: Download and verify original image
         env:
-          AIBO_DOWNLOAD_URL: "https://uca7b45fbcd6893daa8106535a8d.dl.dropboxusercontent.com/cd/0/get/DOJhnR7nzBWj-obPwf3aFDKRWocHHpNnOFqxsZzf4DMKCJ-DNV3c6Or81wEbfJRYC_EZk0Zyrwis6olE5pDts62cGlOdXD_gB9sPZUtUy7uYBXiFgcMSUhmXT3G0bNxKQfgLfWzWZx5BIQ4OT39BEp-H9tK8U6ZdE_oJnP-FftVzBg/file?c_luid=f4076659"
+          AIBO_DOWNLOAD_URL: "https://uc4e1d01d3ea4a4186fdad804747.dl.dropboxusercontent.com/cd/0/get/DOJi_-EDagq-IlyQjW3HpZEbY_ODYcuVHHVUVYHsDQ4W91Q_UvO9V286TPxexdHqjVgm41A5I3g-o8isyDu668n__jY6VKPKEoCUht1CJ-CpHgBH9YGCpFwctfdZJuDfR1GgBXiGN2sZvN9xBVVIVvlFKTNHQAZ-DwonvUsIYu6BrQ/file?c_luid=f4076659"
         shell: bash
         run: |
           set -euo pipefail
@@ -49,10 +49,10 @@ jobs:
           from pathlib import Path
           main = Path("AudienceCounterStandalone/app/src/main/java/com/jiwenhui/audiencecounter/MainActivity.kt")
           s = main.read_text()
-          start = s.find("        val root = FrameLayout(this)\\n")
+          start = s.find("        val root = FrameLayout(this)\n")
           if start < 0:
               raise SystemExit("root/background block not found")
-          end = s.find("\\n        val shade = View(this).apply {", start)
+          end = s.find("\n        val shade = View(this).apply {", start)
           if end < 0:
               raise SystemExit("shade marker not found after background block")
           replacement = """        val root = FrameLayout(this)
@@ -75,8 +75,8 @@ jobs:
           ))
           """
           s = s[:start] + replacement + s[end:]
-          s = s.replace("import android.graphics.RenderEffect\\n", "")
-          s = s.replace("import android.graphics.Shader\\n", "")
+          s = s.replace("import android.graphics.RenderEffect\n", "")
+          s = s.replace("import android.graphics.Shader\n", "")
           if "RenderEffect" in s or "Shader.TileMode" in s:
               raise SystemExit("blur implementation still remains")
           if 'assets.open("爱播.webp")' not in s:
