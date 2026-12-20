@@ -71,7 +71,7 @@ if [ -d "${'$'}FILES/bdp" ]; then
     find "${'$'}FILES/bdp" -maxdepth 7 -type d -iname "*${'$'}APPID*" 2>/dev/null | head -n 25 |
     while IFS= read -r MATCH; do
         case "${'$'}MATCH" in
-            */launchcache/*|"${'$'}FILES/bdp/sandbox/user/${'$'}APPID")
+            */launchcache/*|*/cookie/*|*/cookies/*|"${'$'}FILES/bdp/sandbox/user/${'$'}APPID")
                 continue
                 ;;
         esac
