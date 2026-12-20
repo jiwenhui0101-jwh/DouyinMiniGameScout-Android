@@ -1,0 +1,100 @@
+name: Build standalone Douyin Audience Counter
+
+on:
+  push:
+    branches:
+      - ci/audience-counter-public-build
+    paths:
+      - 'AudienceCounterStandalone/**'
+      - '.github/workflows/build-audience-counter.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout isolated build branch
+        uses: actions/checkout@v4
+        with:
+          ref: ci/audience-counter-public-build
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+
+      - name: Install Android SDK packages
+        run: |
+          yes | sdkmanager --licenses
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Download and verify pinned Webcast signer
+        shell: bash
+        run: |
+          set -euo pipefail
+          SIGNER="AudienceCounterStandalone/app/src/main/assets/sign.js"
+          curl -fL --retry 5 --retry-delay 2 \
+            "https://raw.githubusercontent.com/adseng/dy-comment-cast/31c89a77d1d16c7d0eab45ed6c1a1e04b8c133b2/lib/sign.js" \
+            -o "$SIGNER"
+          ACTUAL="$( { printf 'blob %s\0' "$(wc -c < "$SIGNER" | tr -d ' ')"; cat "$SIGNER"; } | sha1sum | awk '{print $1}')"
+          EXPECTED="dc0afe7c66d04aa50baf8105eb9b3be51cb65aba"
+          test "$ACTUAL" = "$EXPECTED"
+          grep -Fq '1.0.0.53' "$SIGNER"
+          echo "Pinned signer verified: $ACTUAL"
+
+      - name: Run unit tests and build debug APK
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle --no-daemon --stacktrace --max-workers=2 \
+            -p AudienceCounterStandalone \
+            :app:testDebugUnitTest :app:assembleDebug 2>&1 | tee build.log
+
+      - name: Verify APK
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="AudienceCounterStandalone/app/build/outputs/apk/debug/app-debug.apk"
+          AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
+          test -s "$APK"
+          BADGING="$("$AAPT" dump badging "$APK")"
+          echo "$BADGING" | grep -F "package: name='com.jiwenhui.audiencecounter' versionCode='2' versionName='0.2.0-floating-island'"
+          echo "$("$AAPT" dump permissions "$APK")" | grep -F 'android.permission.SYSTEM_ALERT_WINDOW'
+          sha256sum "$APK"
+          ls -lh "$APK"
+
+      - name: Upload installable APK
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: DouyinAudienceCounter-v0.2.0-debug
+          path: AudienceCounterStandalone/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload build diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: DouyinAudienceCounter-build-diagnostics
+          path: |
+            build.log
+            AudienceCounterStandalone/**/build/reports/**
+          if-no-files-found: ignore
+          retention-days: 7
