@@ -62,10 +62,14 @@ class DouyinAudienceClient(
     private var heartbeatTask: Runnable? = null
     private var reconnectTask: Runnable? = null
 
-    fun start(input: String) {
+    fun start(input: String, fromReconnect: Boolean = false) {
         val normalized = input.trim()
-        DiagnosticLog.beginSession(signer.context.applicationContext, normalized)
-        DiagnosticLog.info(signer.context, "START", "connect button tapped")
+        if (!fromReconnect) {
+            DiagnosticLog.beginSession(signer.context.applicationContext, normalized)
+            DiagnosticLog.info(signer.context, "START", "connect button tapped")
+        } else {
+            DiagnosticLog.info(signer.context, "RECONNECT", "automatic reconnect attempt")
+        }
         if (normalized.isBlank()) {
             listener.onError("先粘贴直播间分享文案、链接或直播间 ID。")
             return
@@ -577,7 +581,7 @@ class DouyinAudienceClient(
         status(message)
         reconnectTask?.let(main::removeCallbacks)
         val task = Runnable {
-            if (!stopped && lastInput.isNotBlank()) start(lastInput)
+            if (!stopped && lastInput.isNotBlank()) start(lastInput, fromReconnect = true)
         }
         reconnectTask = task
         main.postDelayed(task, 3_000L)
