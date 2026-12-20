@@ -289,7 +289,7 @@ class DouyinAudienceClient(
     private fun connect(room: RoomContext, params: Map<String, String>, signature: String) {
         if (stopped) return
         val base = HttpUrl.Builder()
-            .scheme("wss")
+            .scheme("https")
             .host("webcast100-ws-web-lq.douyin.com")
             .addPathSegments("webcast/im/push/v2/")
             .build()
