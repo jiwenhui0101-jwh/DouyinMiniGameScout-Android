@@ -1,0 +1,380 @@
+package com.jiwenhui.audiencecounter
+
+import android.os.Handler
+import android.os.Looper
+import okhttp3.HttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
+import com.google.gson.JsonParser
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
+import kotlin.random.Random
+
+class DouyinAudienceClient(
+    private val signer: SignWebView,
+    private val listener: Listener
+) {
+    interface Listener {
+        fun onStatus(message: String)
+        fun onRoom(title: String, liveId: String, roomId: String)
+        fun onCount(countText: String, method: String, details: String)
+        fun onError(message: String)
+    }
+
+    private data class RoomContext(
+        val liveId: String,
+        val roomId: String,
+        val title: String,
+        val ttwid: String,
+        val userUniqueId: String
+    )
+
+    private val main = Handler(Looper.getMainLooper())
+    private val io = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val http = OkHttpClient.Builder()
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .callTimeout(25, TimeUnit.SECONDS)
+        .build()
+    private val wsHttp = OkHttpClient.Builder()
+        .pingInterval(10, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .build()
+
+    @Volatile private var stopped = true
+    private var lastInput = ""
+    private var socket: WebSocket? = null
+    private var heartbeatTask: Runnable? = null
+    private var reconnectTask: Runnable? = null
+
+    fun start(input: String) {
+        val normalized = input.trim()
+        if (normalized.isBlank()) {
+            listener.onError("先粘贴直播间分享文案、链接或直播间 ID。")
+            return
+        }
+        stop()
+        lastInput = normalized
+        stopped = false
+        listener.onStatus("正在解析直播间链接…")
+
+        io.execute {
+            try {
+                val liveId = resolveLiveId(normalized)
+                val room = resolveRoom(liveId)
+                val params = buildWsParams(room)
+                val signInput = signatureInput(params)
+                val md5 = md5Hex(signInput)
+                main.post {
+                    if (stopped) return@post
+                    listener.onRoom(room.title, room.liveId, room.roomId)
+                    listener.onStatus("直播间已识别，正在本机生成连接签名…")
+                    signer.sign(md5) { result ->
+                        if (stopped) return@sign
+                        result.fold(
+                            onSuccess = { signature -> connect(room, params, signature) },
+                            onFailure = { error -> fail("本机签名失败：${error.message ?: "未知错误"}") }
+                        )
+                    }
+                }
+            } catch (error: Exception) {
+                fail(error.message ?: "解析直播间失败")
+            }
+        }
+    }
+
+    fun stop() {
+        stopped = true
+        heartbeatTask?.let(main::removeCallbacks)
+        reconnectTask?.let(main::removeCallbacks)
+        heartbeatTask = null
+        reconnectTask = null
+        socket?.close(1000, "user stopped")
+        socket = null
+    }
+
+    fun destroy() {
+        stop()
+        io.shutdownNow()
+        wsHttp.dispatcher.executorService.shutdown()
+        wsHttp.connectionPool.evictAll()
+        http.dispatcher.executorService.shutdown()
+        http.connectionPool.evictAll()
+    }
+
+    private fun fail(message: String) {
+        main.post {
+            if (!stopped) listener.onError(message)
+        }
+    }
+
+    private fun status(message: String) {
+        main.post { if (!stopped) listener.onStatus(message) }
+    }
+
+    private fun resolveLiveId(input: String): String {
+        extractLiveId(input)?.let { return it }
+
+        val url = Regex("""https?://[^\s，。]+""")
+            .find(input)?.value?.trimEnd(')', '）', '，', ',', '.', '。')
+            ?: throw IllegalArgumentException("没有识别到抖音直播链接或数字 ID。")
+
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", USER_AGENT)
+            .header("Referer", "https://www.douyin.com/")
+            .get()
+            .build()
+
+        http.newCall(request).execute().use { response ->
+            val finalUrl = response.request.url.toString()
+            extractLiveId(finalUrl)?.let { return it }
+            val body = response.body?.string().orEmpty()
+            extractLiveId(body)?.let { return it }
+            Regex(""""web_rid"\s*:\s*"?(\d{8,20})""")
+                .find(body)?.groupValues?.getOrNull(1)?.let { return it }
+        }
+        throw IllegalArgumentException("短链接已访问，但没有解析出 live.douyin.com 房间号。请直接粘贴抖音完整分享文案。")
+    }
+
+    private fun extractLiveId(value: String): String? {
+        Regex("""https?://(?:www\.)?live\.douyin\.com/(\d{6,20})""")
+            .find(value)?.groupValues?.getOrNull(1)?.let { return it }
+        val trimmed = value.trim()
+        if (trimmed.matches(Regex("""\d{8,20}"""))) return trimmed
+        return null
+    }
+
+    private fun resolveRoom(liveId: String): RoomContext {
+        val homeRequest = Request.Builder()
+            .url("https://live.douyin.com/")
+            .header("User-Agent", USER_AGENT)
+            .get()
+            .build()
+        val ttwid = http.newCall(homeRequest).execute().use { response ->
+            response.headers.values("Set-Cookie")
+                .firstNotNullOfOrNull { cookie ->
+                    Regex("""(?:^|;\s*)ttwid=([^;]+)""").find(cookie)?.groupValues?.getOrNull(1)
+                }
+        } ?: throw IllegalStateException("无法取得临时 ttwid，抖音可能已调整网页访问验证。")
+
+        val pageCookie = "ttwid=$ttwid; msToken=${randomToken()}; __ac_nonce=0123407cc00a9e438deb4"
+        val pageRequest = Request.Builder()
+            .url("https://live.douyin.com/$liveId")
+            .header("User-Agent", USER_AGENT)
+            .header("Cookie", pageCookie)
+            .get()
+            .build()
+        val pageResponse = http.newCall(pageRequest).execute()
+        val resolvedPageUrl = pageResponse.request.url.toString()
+        pageResponse.close()
+        val finalLiveId = extractLiveId(resolvedPageUrl) ?: liveId
+
+        val enterUrl = HttpUrl.Builder()
+            .scheme("https")
+            .host("live.douyin.com")
+            .addPathSegments("webcast/room/web/enter/")
+            .addQueryParameter("aid", "6383")
+            .addQueryParameter("app_name", "douyin_web")
+            .addQueryParameter("live_id", "1")
+            .addQueryParameter("device_platform", "web")
+            .addQueryParameter("language", "zh-CN")
+            .addQueryParameter("enter_from", "web_live")
+            .addQueryParameter("cookie_enabled", "true")
+            .addQueryParameter("screen_width", "1920")
+            .addQueryParameter("screen_height", "1080")
+            .addQueryParameter("browser_language", "zh-CN")
+            .addQueryParameter("browser_platform", "Win32")
+            .addQueryParameter("browser_name", "Mozilla")
+            .addQueryParameter("browser_version", USER_AGENT)
+            .addQueryParameter("browser_online", "true")
+            .addQueryParameter("tz_name", "Asia/Shanghai")
+            .addQueryParameter("web_rid", finalLiveId)
+            .build()
+
+        val enterRequest = Request.Builder()
+            .url(enterUrl)
+            .header("User-Agent", USER_AGENT)
+            .header("Referer", "https://live.douyin.com/$finalLiveId")
+            .header("Cookie", "ttwid=$ttwid")
+            .get()
+            .build()
+
+        val jsonText = http.newCall(enterRequest).execute().use { response ->
+            if (!response.isSuccessful) throw IllegalStateException("直播间信息请求失败：HTTP ${response.code}")
+            response.body?.string() ?: throw IllegalStateException("抖音没有返回直播间信息。")
+        }
+        val root = JsonParser.parseString(jsonText).asJsonObject
+        val data = root.getAsJsonObject("data") ?: throw IllegalStateException("返回数据中没有 data 字段。")
+        val roomId = data.get("enter_room_id")?.asString
+            ?.takeIf { it.isNotBlank() && it != "0" }
+            ?: data.getAsJsonArray("data")?.firstOrNull()?.asJsonObject?.get("id_str")?.asString
+            ?: throw IllegalStateException("无法从分享链接解析直播 room_id。")
+        val firstRoom = data.getAsJsonArray("data")?.firstOrNull()?.asJsonObject
+        val title = firstRoom?.get("title")?.asString?.takeIf { it.isNotBlank() } ?: "抖音直播间"
+        val userUniqueId = (7_300_000_000_000_000_000L + Random.nextLong(0L, 100_000_000_000_000L)).toString()
+        return RoomContext(finalLiveId, roomId, title, ttwid, userUniqueId)
+    }
+
+    private fun buildWsParams(room: RoomContext): LinkedHashMap<String, String> {
+        val now = System.currentTimeMillis()
+        val wrds = "${now}${Random.nextInt(100_000, 999_999)}"
+        val ext = listOf(
+            "internal_src:dim",
+            "wss_push_room_id:${room.roomId}",
+            "wss_push_did:${room.userUniqueId}",
+            "first_req_ms:$now",
+            "fetch_time:$now",
+            "seq:1",
+            "wss_info:0-$now-0-0",
+            "wrds_v:$wrds"
+        ).joinToString("|")
+
+        return linkedMapOf(
+            "app_name" to "douyin_web",
+            "version_code" to "180800",
+            "webcast_sdk_version" to "1.0.14-beta.0",
+            "update_version_code" to "1.0.14-beta.0",
+            "compress" to "gzip",
+            "device_platform" to "web",
+            "cookie_enabled" to "true",
+            "screen_width" to "1920",
+            "screen_height" to "1080",
+            "browser_language" to "zh-CN",
+            "browser_platform" to "Win32",
+            "browser_name" to "Mozilla",
+            "browser_version" to USER_AGENT,
+            "browser_online" to "true",
+            "tz_name" to "Asia/Shanghai",
+            "cursor" to "d-1_u-1_fh-${room.userUniqueId}_t-${now}_r-1",
+            "internal_ext" to ext,
+            "host" to "https://live.douyin.com",
+            "aid" to "6383",
+            "live_id" to "1",
+            "did_rule" to "3",
+            "endpoint" to "live_pc",
+            "support_wrds" to "1",
+            "user_unique_id" to room.userUniqueId,
+            "im_path" to "/webcast/im/fetch/",
+            "identity" to "audience",
+            "need_persist_msg_count" to "15",
+            "room_id" to room.roomId,
+            "heartbeatDuration" to "0",
+            "sub_room_id" to "",
+            "sub_channel_id" to "",
+            "device_type" to "",
+            "ac" to ""
+        )
+    }
+
+    private fun signatureInput(params: Map<String, String>): String {
+        val keys = listOf(
+            "live_id", "aid", "version_code", "webcast_sdk_version", "room_id",
+            "sub_room_id", "sub_channel_id", "did_rule", "user_unique_id",
+            "device_platform", "device_type", "ac", "identity"
+        )
+        return keys.joinToString(",") { key -> "$key=${params[key].orEmpty()}" }
+    }
+
+    private fun md5Hex(input: String): String =
+        MessageDigest.getInstance("MD5")
+            .digest(input.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+
+    private fun connect(room: RoomContext, params: Map<String, String>, signature: String) {
+        if (stopped) return
+        val base = HttpUrl.Builder()
+            .scheme("wss")
+            .host("webcast100-ws-web-lq.douyin.com")
+            .addPathSegments("webcast/im/push/v2/")
+            .build()
+        val urlBuilder = base.newBuilder()
+        params.forEach { (key, value) -> urlBuilder.addQueryParameter(key, value) }
+        val url = urlBuilder.addQueryParameter("signature", signature).build()
+
+        listener.onStatus("已生成连接签名，正在连接直播数据…")
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", USER_AGENT)
+            .header("Origin", "https://live.douyin.com")
+            .header("Referer", "https://live.douyin.com/${room.liveId}")
+            .header("Cookie", "ttwid=${room.ttwid}")
+            .build()
+
+        socket = wsHttp.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (stopped) {
+                    webSocket.close(1000, "stopped")
+                    return
+                }
+                status("WebSocket 已连接，等待在线人数统计消息…")
+                startHeartbeat(webSocket)
+            }
+
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                try {
+                    val decoded = ProtoWire.decodePushFrame(bytes.toByteArray()) ?: return
+                    if (decoded.needAck) {
+                        webSocket.send(ByteString.of(*ProtoWire.ackFrame(decoded.logId, decoded.internalExt)))
+                    }
+                    decoded.samples.forEach { sample ->
+                        val countText = selectAudienceCount(sample) ?: return@forEach
+                        main.post {
+                            if (!stopped) listener.onCount(countText, sample.method, sample.rawSummary)
+                        }
+                    }
+                } catch (error: Exception) {
+                    status("收到数据帧，但解析失败：${error.message ?: "未知错误"}")
+                }
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (socket !== webSocket) return
+                if (!stopped) scheduleReconnect("连接已关闭（$code），准备重连…")
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (socket !== webSocket) return
+                if (!stopped) scheduleReconnect("连接失败：${t.message ?: "未知错误"}；3 秒后重试")
+            }
+        })
+    }
+
+    private fun startHeartbeat(webSocket: WebSocket) {
+        heartbeatTask?.let(main::removeCallbacks)
+        val task = object : Runnable {
+            override fun run() {
+                if (stopped || socket !== webSocket) return
+                webSocket.send(ByteString.of(*ProtoWire.heartbeatFrame()))
+                main.postDelayed(this, 5_000L)
+            }
+        }
+        heartbeatTask = task
+        main.post(task)
+    }
+
+    private fun scheduleReconnect(message: String) {
+        status(message)
+        reconnectTask?.let(main::removeCallbacks)
+        val task = Runnable {
+            if (!stopped && lastInput.isNotBlank()) start(lastInput)
+        }
+        reconnectTask = task
+        main.postDelayed(task, 3_000L)
+    }
+
+    private fun randomToken(length: Int): String {
+        val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+        return buildString(length) { repeat(length) { append(alphabet[Random.nextInt(alphabet.length)]) } }
+    }
+
+    companion object {
+        private const val USER_AGENT =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+    }
+}
