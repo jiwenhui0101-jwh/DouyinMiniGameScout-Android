@@ -366,9 +366,9 @@ class DouyinAudienceClient(
                     }
                     decoded.samples.forEach { sample ->
                         if (sample.method == "WebcastRoomUserSeqMessage") {
-                            // Field 3 (total) is the room's online-user count. Field 7
-                            // is retained as a fallback only when field 3 is absent.
-                            val count = sample.total ?: sample.totalUser
+                            // Field 3 (total) is current online viewers. Field 7
+                            // (totalUser) is cumulative unique users and must not be shown.
+                            val count = sample.total
                             if (count != null && count > 0L) {
                                 main.post {
                                     if (!stopped) listener.onCount(
@@ -378,12 +378,25 @@ class DouyinAudienceClient(
                                     )
                                 }
                             } else {
-                                status("收到在线用户序列消息，但其中没有有效人数值；等待下一次实时统计…")
+                                status("收到在线用户序列消息，但当前在线人数值为空；等待下一次实时统计…")
                             }
                         } else if (sample.method == "WebcastRoomStatsMessage") {
-                            // RoomStatsMessage can describe display/popularity stats.
-                            // Do not present it as a count of real audience members.
-                            status("收到辅助直播统计消息，正在等待真实在线用户序列…")
+                            // The stats message is accepted only when displayType=1,
+                            // which identifies the metric as online audience count.
+                            val count = if (sample.displayType == 1L) {
+                                sample.displayValue ?: sample.total
+                            } else null
+                            if (count != null && count > 0L) {
+                                main.post {
+                                    if (!stopped) listener.onCount(
+                                        count.toString(),
+                                        "WebcastRoomStatsMessage.onlineCount",
+                                        sample.rawSummary
+                                    )
+                                }
+                            } else {
+                                status("收到辅助统计消息，但不是明确的在线人数指标；不作为人数显示")
+                            }
                         }
                     }
                 } catch (error: Exception) {
