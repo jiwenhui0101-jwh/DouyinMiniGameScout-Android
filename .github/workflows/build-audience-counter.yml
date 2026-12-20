@@ -51,7 +51,7 @@ jobs:
           curl -fL --retry 5 --retry-delay 2 \
             "https://raw.githubusercontent.com/adseng/dy-comment-cast/31c89a77d1d16c7d0eab45ed6c1a1e04b8c133b2/lib/sign.js" \
             -o "$SIGNER"
-          ACTUAL="$( { printf 'blob %s\\0' "$(wc -c < "$SIGNER" | tr -d ' ')"; cat "$SIGNER"; } | sha1sum | awk '{print $1}')"
+          ACTUAL="$( { printf 'blob %s\0' "$(wc -c < "$SIGNER" | tr -d ' ')"; cat "$SIGNER"; } | sha1sum | awk '{print $1}')"
           EXPECTED="dc0afe7c66d04aa50baf8105eb9b3be51cb65aba"
           test "$ACTUAL" = "$EXPECTED"
           grep -Fq '1.0.0.53' "$SIGNER"
