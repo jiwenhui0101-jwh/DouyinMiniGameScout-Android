@@ -213,7 +213,7 @@ class DouyinAudienceClient(
         val pageResponse = http.newCall(pageRequest).execute()
         val resolvedPageUrl = pageResponse.request.url.toString()
         pageResponse.close()
-        val finalLiveId = extractLiveId(resolvedPageUrl) ?: liveId
+        val finalLiveId = LiveShareParser.extractLiveId(resolvedPageUrl) ?: liveId
 
         val enterUrl = HttpUrl.Builder()
             .scheme("https")
