@@ -26,14 +26,14 @@ scan_root() {
     MODE="${'$'}3"
 
     if [ ! -d "${'$'}ROOT" ]; then
-        printf 'MISSING|%s\\n' "${'$'}ROOT"
+        printf 'MISSING|%s\n' "${'$'}ROOT"
         return
     fi
-    printf 'ROOT|%s\\n' "${'$'}ROOT"
+    printf 'ROOT|%s\n' "${'$'}ROOT"
 
     {
         if [ "${'$'}MODE" = "db" ]; then
-            find "${'$'}ROOT" -maxdepth "${'$'}DEPTH" -type f \\( -iname '*.db' -o -iname '*.sqlite' -o -iname '*.sqlite3' -o -iname '*.wal' -o -iname '*.shm' \\) 2>/dev/null
+            find "${'$'}ROOT" -maxdepth "${'$'}DEPTH" -type f \( -iname '*.db' -o -iname '*.sqlite' -o -iname '*.sqlite3' -o -iname '*.wal' -o -iname '*.shm' \) 2>/dev/null
         elif [ "${'$'}MODE" = "prefs" ]; then
             find "${'$'}ROOT" -maxdepth "${'$'}DEPTH" -type f -iname '*.xml' 2>/dev/null
         else
@@ -48,7 +48,7 @@ scan_root() {
         esac
         STAMP="$(stat -c '%Y|%s|%Z' "${'$'}FILE" 2>/dev/null)" || continue
         [ -n "${'$'}STAMP" ] || continue
-        printf 'FILE|%s|%s\\n' "${'$'}FILE" "${'$'}STAMP"
+        printf 'FILE|%s|%s\n' "${'$'}FILE" "${'$'}STAMP"
     done
 }
 
