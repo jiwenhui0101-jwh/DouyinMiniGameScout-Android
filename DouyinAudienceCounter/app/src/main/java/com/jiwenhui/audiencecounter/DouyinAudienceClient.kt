@@ -431,6 +431,13 @@ class DouyinAudienceClient(
         params.forEach { (key, value) -> urlBuilder.addQueryParameter(key, value) }
         val url = urlBuilder.addQueryParameter("signature", signature).build()
 
+        DiagnosticLog.info(
+            signer.context,
+            "WS_CONNECT",
+            "opening wss://webcast100-ws-web-lq.douyin.com/webcast/im/push/v2/; room_id=" +
+                room.roomId + "; live_id=" + room.liveId + "; query_param_count=" + params.size +
+                "; signature_chars=" + signature.length
+        )
         listener.onStatus("已生成连接签名，正在连接直播数据…")
         val request = Request.Builder()
             .url(url)
@@ -446,19 +453,51 @@ class DouyinAudienceClient(
                     webSocket.close(1000, "stopped")
                     return
                 }
+                DiagnosticLog.info(
+                    signer.context,
+                    "WS_OPEN",
+                    "connected; http=" + response.code + "; protocol=" + response.header("Sec-WebSocket-Protocol") +
+                        "; server=" + response.header("Server")
+                )
                 status("WebSocket 已连接，等待在线人数统计消息…")
                 startHeartbeat(webSocket)
             }
 
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                DiagnosticLog.warn(signer.context, "WS_TEXT", "received text frame; chars=" + text.length + "; preview=" + text.take(240))
+            }
+
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                receivedFrames++
+                if (receivedFrames <= 5 || receivedFrames % 30L == 0L) {
+                    DiagnosticLog.info(signer.context, "WS_FRAME", "binary frame #" + receivedFrames + "; bytes=" + bytes.size)
+                }
                 try {
-                    val decoded = ProtoWire.decodePushFrame(bytes.toByteArray()) ?: return
+                    val decoded = ProtoWire.decodePushFrame(bytes.toByteArray())
+                    if (decoded == null) {
+                        if (receivedFrames <= 10) {
+                            val head = bytes.toByteArray().take(24).joinToString(" ") { "%02x".format(it) }
+                            DiagnosticLog.warn(signer.context, "PROTO", "frame envelope not recognized; head_hex=" + head)
+                        }
+                        return
+                    }
+                    parsedFrames++
+                    receivedSamples += decoded.samples.size
+                    DiagnosticLog.info(
+                        signer.context,
+                        "PROTO",
+                        "decoded frame #" + parsedFrames + "; need_ack=" + decoded.needAck +
+                            "; samples=" + decoded.samples.size +
+                            "; methods=" + decoded.samples.joinToString(",") { it.method }
+                    )
                     if (decoded.needAck) {
                         webSocket.send(ByteString.of(*ProtoWire.ackFrame(decoded.logId, decoded.internalExt)))
                     }
                     decoded.samples.forEach { sample ->
+                        DiagnosticLog.info(signer.context, "PROTO_SAMPLE", sample.method + "; " + sample.rawSummary)
                         val count = ProtoWire.onlineViewerCount(sample)
                         if (count != null) {
+                            DiagnosticLog.info(signer.context, "COUNT", "accepted online count=" + count + "; method=" + sample.method)
                             val source = when (sample.method) {
                                 "WebcastRoomUserSeqMessage" -> "WebcastRoomUserSeqMessage.total"
                                 else -> "WebcastRoomStatsMessage.onlineCount"
@@ -473,16 +512,27 @@ class DouyinAudienceClient(
                         }
                     }
                 } catch (error: Exception) {
+                    DiagnosticLog.error(signer.context, "PROTO_ERROR", error, "frame_bytes=" + bytes.size)
                     status("收到数据帧，但解析失败：${error.message ?: "未知错误"}")
                 }
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                DiagnosticLog.warn(signer.context, "WS_CLOSED", "code=" + code + "; reason=" + reason)
                 if (socket !== webSocket) return
                 if (!stopped) scheduleReconnect("连接已关闭（$code），准备重连…")
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                val bodyPreview = runCatching { response?.peekBody(1024)?.string().orEmpty() }.getOrDefault("")
+                DiagnosticLog.error(
+                    signer.context,
+                    "WS_FAILURE",
+                    t,
+                    "http=" + (response?.code ?: "no-response") +
+                        "; message=" + (response?.message ?: "") +
+                        "; body=" + bodyPreview.take(500)
+                )
                 if (socket !== webSocket) return
                 if (!stopped) scheduleReconnect("连接失败：${t.message ?: "未知错误"}；3 秒后重试")
             }
@@ -494,7 +544,11 @@ class DouyinAudienceClient(
         val task = object : Runnable {
             override fun run() {
                 if (stopped || socket !== webSocket) return
-                webSocket.send(ByteString.of(*ProtoWire.heartbeatFrame()))
+                val sent = webSocket.send(ByteString.of(*ProtoWire.heartbeatFrame()))
+                heartbeatCount++
+                if (heartbeatCount <= 3 || heartbeatCount % 12L == 0L) {
+                    DiagnosticLog.info(signer.context, "HEARTBEAT", "count=" + heartbeatCount + "; send_accepted=" + sent)
+                }
                 main.postDelayed(this, 5_000L)
             }
         }
@@ -503,6 +557,7 @@ class DouyinAudienceClient(
     }
 
     private fun scheduleReconnect(message: String) {
+        DiagnosticLog.warn(signer.context, "RECONNECT", message)
         status(message)
         reconnectTask?.let(main::removeCallbacks)
         val task = Runnable {
