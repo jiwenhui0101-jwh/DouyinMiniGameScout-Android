@@ -53,6 +53,10 @@ class DouyinAudienceClient(
         .build()
 
     @Volatile private var stopped = true
+    private var receivedFrames = 0L
+    private var parsedFrames = 0L
+    private var receivedSamples = 0L
+    private var heartbeatCount = 0L
     private var lastInput = ""
     private var socket: WebSocket? = null
     private var heartbeatTask: Runnable? = null
@@ -60,22 +64,35 @@ class DouyinAudienceClient(
 
     fun start(input: String) {
         val normalized = input.trim()
+        DiagnosticLog.beginSession(signer.context.applicationContext, normalized)
+        DiagnosticLog.info(signer.context, "START", "connect button tapped")
         if (normalized.isBlank()) {
             listener.onError("先粘贴直播间分享文案、链接或直播间 ID。")
             return
         }
         stop()
+        receivedFrames = 0
+        parsedFrames = 0
+        receivedSamples = 0
+        heartbeatCount = 0
         lastInput = normalized
         stopped = false
+        DiagnosticLog.info(signer.context, "START", "begin resolving share link")
         listener.onStatus("正在解析直播间链接…")
 
         io.execute {
             try {
+                DiagnosticLog.info(signer.context, "FLOW", "begin short-link resolution")
                 val liveId = resolveLiveId(normalized)
+                DiagnosticLog.info(signer.context, "FLOW", "short-link resolved; web_rid=" + liveId)
+                DiagnosticLog.info(signer.context, "FLOW", "begin room metadata lookup")
                 val room = resolveRoom(liveId)
+                DiagnosticLog.info(signer.context, "FLOW", "room metadata resolved; room_id=" + room.roomId + "; title=" + room.title)
                 val params = buildWsParams(room)
+                DiagnosticLog.info(signer.context, "WS_PARAMS", "built " + params.size + " params for room_id=" + room.roomId)
                 val signInput = signatureInput(params)
                 val md5 = md5Hex(signInput)
+                DiagnosticLog.info(signer.context, "SIGN", "signature input ready; md5=" + md5 + "; signer_ready=" + signer.isPageReady())
                 main.post {
                     if (stopped) return@post
                     listener.onRoom(room.title, room.liveId, room.roomId)
@@ -83,12 +100,19 @@ class DouyinAudienceClient(
                     signer.sign(md5) { result ->
                         if (stopped) return@sign
                         result.fold(
-                            onSuccess = { signature -> connect(room, params, signature) },
-                            onFailure = { error -> fail("本机签名失败：${error.message ?: "未知错误"}") }
+                            onSuccess = { signature ->
+                                DiagnosticLog.info(signer.context, "SIGN", "WebView signature succeeded; chars=" + signature.length)
+                                connect(room, params, signature)
+                            },
+                            onFailure = { error ->
+                                DiagnosticLog.error(signer.context, "SIGN", error)
+                                fail("本机签名失败：" + (error.message ?: "未知错误"))
+                            }
                         )
                     }
                 }
             } catch (error: Exception) {
+                DiagnosticLog.error(signer.context, "START_FLOW", error)
                 fail(error.message ?: "解析直播间失败")
             }
         }
@@ -114,12 +138,14 @@ class DouyinAudienceClient(
     }
 
     private fun fail(message: String) {
+        DiagnosticLog.error(signer.context, "FAIL", IllegalStateException(message))
         main.post {
             if (!stopped) listener.onError(message)
         }
     }
 
     private fun status(message: String) {
+        DiagnosticLog.info(signer.context, "STATUS", message)
         main.post { if (!stopped) listener.onStatus(message) }
     }
 
