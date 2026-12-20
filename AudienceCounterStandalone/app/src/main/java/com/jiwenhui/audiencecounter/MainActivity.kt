@@ -94,7 +94,7 @@ class MainActivity : Activity() {
             setPadding(dp(18), dp(16), dp(18), dp(16))
             setBackgroundColor(Color.WHITE)
         }
-        countCard.addView(text("在线人数协议字段（待与 DouX 对照）", 13f, Color.rgb(104, 115, 129), false))
+        countCard.addView(text("直播间在线人数（UserSeq total 优先）", 13f, Color.rgb(104, 115, 129), false))
         count = text("—", 52f, Color.rgb(28, 104, 190), true).apply {
             setPadding(0, dp(8), 0, dp(2))
         }
