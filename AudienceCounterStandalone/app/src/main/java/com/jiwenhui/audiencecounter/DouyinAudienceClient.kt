@@ -347,7 +347,7 @@ class DouyinAudienceClient(
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 if (socket !== webSocket) return
-                if (!stopped) scheduleReconnect("连接失败：\${t.message ?: "未知错误"}；HTTP=\${response?.code ?: "无响应码"}")
+                if (!stopped) scheduleReconnect("连接失败：${t.message ?: "未知错误"}；HTTP=${response?.code ?: "无响应码"}")
             }
         })
     }
