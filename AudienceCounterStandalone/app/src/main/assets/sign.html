@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Signature runtime</title>
+</head>
+<body>
+  <script src="sign.js"></script>
+  <script>
+    window.douyinSign = function (md5) {
+      if (typeof get_sign !== "function") {
+        throw new Error("get_sign is unavailable");
+      }
+      return get_sign(md5);
+    };
+  </script>
+</body>
+</html>
