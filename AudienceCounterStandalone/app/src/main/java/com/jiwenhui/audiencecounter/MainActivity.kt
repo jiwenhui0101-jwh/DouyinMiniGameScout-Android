@@ -5,8 +5,6 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.graphics.Color
-import android.graphics.RenderEffect
-import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -41,50 +39,23 @@ class MainActivity : Activity() {
         window.navigationBarColor = Color.rgb(8, 13, 23)
 
         val root = FrameLayout(this)
-        val backgroundBitmap = try {
-            assets.open("main_background.jpg").use { stream ->
-                BitmapFactory.decodeStream(stream)
-            }
-        } catch (_: Exception) { null }
+val backgroundBitmap = try {
+    assets.open("爱播.webp").use { stream ->
+        BitmapFactory.decodeStream(stream)
+    }
+} catch (_: Exception) { null }
 
-        // Soft same-image fill occupies the full screen; the original image remains uncropped.
-        val backgroundFill = ImageView(this).apply {
-            scaleType = ImageView.ScaleType.CENTER_CROP
-            contentDescription = null
-            if (backgroundBitmap != null) {
-                setImageBitmap(backgroundBitmap)
-                alpha = 0.38f
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    setRenderEffect(
-                        RenderEffect.createBlurEffect(
-                            dp(24).toFloat(),
-                            dp(24).toFloat(),
-                            Shader.TileMode.CLAMP
-                        )
-                    )
-                }
-            } else {
-                setBackgroundColor(Color.rgb(8, 13, 23))
-            }
-        }
-        root.addView(backgroundFill, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT
-        ))
-
-        val backgroundImage = ImageView(this).apply {
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            contentDescription = null
-            if (backgroundBitmap != null) {
-                setImageBitmap(backgroundBitmap)
-            } else {
-                setBackgroundColor(Color.rgb(8, 13, 23))
-            }
-        }
-        root.addView(backgroundImage, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT
-        ))
+// One original background only: no blur, no enlarged duplicate, no image filter.
+val backgroundImage = ImageView(this).apply {
+    scaleType = ImageView.ScaleType.CENTER_CROP
+    contentDescription = null
+    if (backgroundBitmap != null) setImageBitmap(backgroundBitmap)
+    else setBackgroundColor(Color.rgb(8, 13, 23))
+}
+root.addView(backgroundImage, FrameLayout.LayoutParams(
+    ViewGroup.LayoutParams.MATCH_PARENT,
+    ViewGroup.LayoutParams.MATCH_PARENT
+))
 
         val shade = View(this).apply {
             background = GradientDrawable(
