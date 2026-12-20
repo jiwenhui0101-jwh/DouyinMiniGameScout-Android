@@ -148,11 +148,7 @@ class FloatingCounterService : Service() {
         layoutParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
-            if (Build.VERSION.SDK_INT >= 26)
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            else
-                @Suppress("DEPRECATION")
-                WindowManager.LayoutParams.TYPE_PHONE,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
@@ -236,7 +232,7 @@ class FloatingCounterService : Service() {
 
     override fun onDestroy() {
         if (attached) {
-            try { windowManager.removeView(island) } catch (_: Exception) { }
+            try { island?.let { windowManager.removeView(it) } } catch (_: Exception) { }
         }
         attached = false
         island = null
