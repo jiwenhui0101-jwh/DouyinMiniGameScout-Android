@@ -11,8 +11,8 @@ android {
         applicationId = "com.jiwenhui.audiencecounter"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.3.0-diagnostic"
+        versionCode = 4
+        versionName = "0.3.1-log-retention"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
