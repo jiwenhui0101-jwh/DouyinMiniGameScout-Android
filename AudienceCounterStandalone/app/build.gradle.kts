@@ -11,8 +11,8 @@ android {
         applicationId = "com.jiwenhui.audiencecounter"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.4.0-live-island-redesign"
+        versionCode = 7
+        versionName = "0.4.1-two-state-status"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

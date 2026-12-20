@@ -231,7 +231,7 @@ class MainActivity : Activity() {
         setContentView(root)
 
         RuntimeDiagnostics.log(this, "app_started version=0.4.0-live-island-redesign")
-        setStatus("等待获取", Color.rgb(255, 190, 105))
+        setStatus("已停止", Color.rgb(255, 158, 135))
 
         client = DouyinAudienceClient(signer, object : DouyinAudienceClient.Listener {
             override fun onStatus(message: String) {
@@ -258,7 +258,7 @@ class MainActivity : Activity() {
                 island.setStale(false)
                 if (!island.show(latestCount)) {
                     floatingIsland = null
-                    setStatus("未获取", Color.rgb(255, 128, 116))
+                    setStatus("已停止", Color.rgb(255, 158, 135))
                     Toast.makeText(
                         this@MainActivity,
                         "灵动岛未能显示，请检查悬浮窗权限。",
@@ -269,7 +269,7 @@ class MainActivity : Activity() {
 
             override fun onError(message: String) {
                 RuntimeDiagnostics.log(this@MainActivity, "error=" + message)
-                setStatus("未获取", Color.rgb(255, 128, 116))
+                setStatus("已停止", Color.rgb(255, 158, 135))
                 Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
             }
         })
@@ -312,7 +312,7 @@ class MainActivity : Activity() {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)) {
                 beginConnection()
             } else {
-                setStatus("未获取", Color.rgb(255, 128, 116))
+                setStatus("已停止", Color.rgb(255, 158, 135))
             }
         }
     }
@@ -321,7 +321,7 @@ class MainActivity : Activity() {
         floatingIsland?.hide()
         floatingIsland = null
         latestCount = "—"
-        setStatus("等待获取", Color.rgb(255, 190, 105))
+        setStatus("已停止", Color.rgb(255, 158, 135))
         RuntimeDiagnostics.log(this, "connect_requested input_length=" + input.text.length)
         client.start(input.text.toString())
     }

@@ -87,7 +87,7 @@ jobs:
           AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
           test -s "$APK"
           BADGING="$("$AAPT" dump badging "$APK")"
-          echo "$BADGING" | grep -F "package: name='com.jiwenhui.audiencecounter' versionCode='6' versionName='0.4.0-live-island-redesign'"
+          echo "$BADGING" | grep -F "package: name='com.jiwenhui.audiencecounter' versionCode='7' versionName='0.4.1-two-state-status'"
           echo "$("$AAPT" dump permissions "$APK")" | grep -F 'android.permission.SYSTEM_ALERT_WINDOW'
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "application-label:'抖音直播真实人数显示'"
           sha256sum "$APK"
@@ -97,7 +97,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: DouyinAudienceCounter-v0.4.0-debug
+          name: DouyinAudienceCounter-v0.4.1-debug
           path: AudienceCounterStandalone/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 7
