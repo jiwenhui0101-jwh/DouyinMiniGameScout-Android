@@ -27,9 +27,9 @@ object DiagnosticLog {
             context,
             "INFO",
             "SESSION",
-            "app=\${appVersion(context)}; android=\${Build.VERSION.SDK_INT}; device=\${safe(Build.MANUFACTURER)} \${safe(Build.MODEL)}"
+            "app=${appVersion(context)}; android=${Build.VERSION.SDK_INT}; device=${safe(Build.MANUFACTURER)} ${safe(Build.MODEL)}"
         )
-        write(context, "INFO", "INPUT", "chars=\${input.length}; content=\${safeShareText(input)}")
+        write(context, "INFO", "INPUT", "chars=${input.length}; content=${safeShareText(input)}")
     }
 
     fun info(context: Context, stage: String, message: String) =
@@ -64,8 +64,8 @@ object DiagnosticLog {
         val content = runCatching { file(context).readText() }.getOrDefault("")
         buildString {
             appendLine("=== 抖音在线人数诊断日志 ===")
-            appendLine("app=\${appVersion(context)}; Android \${Build.VERSION.RELEASE} (API \${Build.VERSION.SDK_INT})")
-            appendLine("设备=\${safe(Build.MANUFACTURER)} \${safe(Build.MODEL)}")
+            appendLine("app=${appVersion(context)}; Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+            appendLine("设备=${safe(Build.MANUFACTURER)} ${safe(Build.MODEL)}")
             appendLine("日志已自动隐藏 Cookie、签名和部分 URL 参数。")
             appendLine("--------------------------------")
             append(content)
@@ -82,7 +82,7 @@ object DiagnosticLog {
     }
 
     private fun write(context: Context, level: String, stage: String, message: String) {
-        val line = "\${clock.get().format(Date())} [$level] [$stage] \${redact(message)}\n"
+        val line = "${clock.get().format(Date())} [$level] [$stage] ${redact(message)}\n"
         synchronized(lock) {
             runCatching {
                 val target = file(context)
@@ -100,7 +100,7 @@ object DiagnosticLog {
 
     private fun appVersion(context: Context): String = runCatching {
         val info = context.packageManager.getPackageInfo(context.packageName, 0)
-        "\${info.versionName} (\${info.versionCode})"
+        "${info.versionName} (${info.versionCode})"
     }.getOrDefault("unknown")
 
     private fun safe(value: String): String =
@@ -111,7 +111,7 @@ object DiagnosticLog {
         val short = url?.let {
             runCatching {
                 val parsed = android.net.Uri.parse(it)
-                "\${parsed.scheme}://\${parsed.host}\${parsed.path.orEmpty()}"
+                "${parsed.scheme}://${parsed.host}${parsed.path.orEmpty()}"
             }.getOrDefault("url-present")
         } ?: "no-url"
         val digits = Regex("""(?<!\d)\d{8,20}(?!\d)""").find(value)?.value?.let { "numericId=$it" } ?: ""
