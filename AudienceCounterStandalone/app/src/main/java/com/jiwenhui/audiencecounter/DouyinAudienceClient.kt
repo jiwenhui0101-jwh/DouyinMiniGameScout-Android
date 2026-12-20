@@ -3,6 +3,7 @@ package com.jiwenhui.audiencecounter
 import android.os.Handler
 import android.os.Looper
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -71,8 +72,7 @@ class DouyinAudienceClient(
 
         io.execute {
             try {
-                val liveId = resolveLiveId(normalized)
-                val room = resolveRoom(liveId)
+                val room = resolveRoom(normalized)
                 val params = buildWsParams(room)
                 val signInput = signatureInput(params)
                 val md5 = md5Hex(signInput)
@@ -124,39 +124,54 @@ class DouyinAudienceClient(
     }
 
     private fun resolveLiveId(input: String): String {
-        extractLiveId(input)?.let { return it }
-
-        val url = Regex("""https?://[^\s，。]+""")
-            .find(input)?.value?.trimEnd(')', '）', '，', ',', '.', '。')
-            ?: throw IllegalArgumentException("没有识别到抖音直播链接或数字 ID。")
-
-        val request = Request.Builder()
-            .url(url)
-            .header("User-Agent", USER_AGENT)
-            .header("Referer", "https://www.douyin.com/")
-            .get()
-            .build()
-
-        http.newCall(request).execute().use { response ->
-            val finalUrl = response.request.url.toString()
-            extractLiveId(finalUrl)?.let { return it }
-            val body = response.body?.string().orEmpty()
-            extractLiveId(body)?.let { return it }
-            Regex(""""web_rid"\s*:\s*"?(\d{8,20})""")
-                .find(body)?.groupValues?.getOrNull(1)?.let { return it }
+        ShareLinkParser.extractLiveIdFromText(input)?.let { return it }
+        val candidates = ShareLinkParser.extractUrlsFromShareText(input)
+        if (candidates.isEmpty()) {
+            throw IllegalArgumentException("没有在输入内容中找到抖音直播链接。请粘贴完整分享文案、短链接或数字直播间 ID。")
         }
-        throw IllegalArgumentException("短链接已访问，但没有解析出 live.douyin.com 房间号。请直接粘贴抖音完整分享文案。")
+
+        var lastProblem = "短链接跳转后没有发现可识别的直播间编号"
+        for (candidate in candidates) {
+            val parsed = candidate.toHttpUrlOrNull()
+            if (parsed == null) {
+                lastProblem = "分享链接格式无效"
+                continue
+            }
+            if (!ShareLinkParser.isAllowedDouyinHost(parsed.host)) {
+                lastProblem = "分享链接不是抖音域名"
+                continue
+            }
+            try {
+                val request = Request.Builder()
+                    .url(parsed)
+                    .header("User-Agent", USER_AGENT)
+                    .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                    .header("Referer", "https://www.douyin.com/")
+                    .get()
+                    .build()
+                http.newCall(request).execute().use { response ->
+                    val finalUrl = response.request.url.toString()
+                    ShareLinkParser.extractLiveIdFromText(finalUrl)?.let { return it }
+                    val body = response.body?.string().orEmpty()
+                    ShareLinkParser.extractLiveIdFromText(body)?.let { return it }
+                    Regex(""""web_rid"\s*:\s*"(\d{5,20})"""")
+                        .find(body)?.groupValues?.getOrNull(1)?.let { return it }
+                    lastProblem = "跳转后仍未识别到 web_rid（HTTP ${response.code}）"
+                }
+            } catch (error: Exception) {
+                lastProblem = "展开分享链接失败：${error.message ?: error.javaClass.simpleName}"
+            }
+        }
+        throw IllegalArgumentException("无法从抖音分享链接识别 live_id。$lastProblem。请确认分享的是直播间，而不是主播主页或短视频。")
     }
 
-    private fun extractLiveId(value: String): String? {
-        Regex("""https?://(?:www\.)?live\.douyin\.com/(\d{6,20})""")
-            .find(value)?.groupValues?.getOrNull(1)?.let { return it }
-        val trimmed = value.trim()
-        if (trimmed.matches(Regex("""\d{8,20}"""))) return trimmed
-        return null
-    }
+    private fun resolveRoom(input: String): RoomContext {
+        // The PK APK follows the short URL and accepts the expanded
+        // webcast.amemv.com/douyin/webcast/reflow/<room_id> App-share format.
+        val sharedRoomId = ShareLinkParser.extractRoomIdFromText(input)
+            ?: resolveRoomIdFromShortLink(input)
+        val liveId = if (sharedRoomId == null) resolveLiveId(input) else ""
 
-    private fun resolveRoom(liveId: String): RoomContext {
         val homeRequest = Request.Builder()
             .url("https://live.douyin.com/")
             .header("User-Agent", USER_AGENT)
@@ -169,6 +184,12 @@ class DouyinAudienceClient(
                 }
         } ?: throw IllegalStateException("无法取得临时 ttwid，抖音可能已调整网页访问验证。")
 
+        val userUniqueId = (7_300_000_000_000_000_000L + Random.nextLong(0L, 100_000_000_000_000L)).toString()
+        if (sharedRoomId != null) {
+            status("已从抖音 App 分享短链解析出内部 room_id，正在建立 WebSocket…")
+            return RoomContext("", sharedRoomId, "抖音直播间", ttwid, userUniqueId)
+        }
+
         val pageCookie = "ttwid=$ttwid; msToken=${randomToken(48)}; __ac_nonce=0123407cc00a9e438deb4"
         val pageRequest = Request.Builder()
             .url("https://live.douyin.com/$liveId")
@@ -179,7 +200,7 @@ class DouyinAudienceClient(
         val pageResponse = http.newCall(pageRequest).execute()
         val resolvedPageUrl = pageResponse.request.url.toString()
         pageResponse.close()
-        val finalLiveId = extractLiveId(resolvedPageUrl) ?: liveId
+        val finalLiveId = ShareLinkParser.extractLiveIdFromText(resolvedPageUrl) ?: liveId
 
         val enterUrl = HttpUrl.Builder()
             .scheme("https")
@@ -223,8 +244,32 @@ class DouyinAudienceClient(
             ?: throw IllegalStateException("无法从分享链接解析直播 room_id。")
         val firstRoom = data.getAsJsonArray("data")?.firstOrNull()?.asJsonObject
         val title = firstRoom?.get("title")?.asString?.takeIf { it.isNotBlank() } ?: "抖音直播间"
-        val userUniqueId = (7_300_000_000_000_000_000L + Random.nextLong(0L, 100_000_000_000_000L)).toString()
         return RoomContext(finalLiveId, roomId, title, ttwid, userUniqueId)
+    }
+
+    private fun resolveRoomIdFromShortLink(raw: String): String? {
+        for (candidate in ShareLinkParser.extractUrlsFromShareText(raw)) {
+            val parsed = candidate.toHttpUrlOrNull() ?: continue
+            if (!ShareLinkParser.isAllowedDouyinHost(parsed.host)) continue
+            try {
+                val request = Request.Builder()
+                    .url(parsed)
+                    .header("User-Agent", USER_AGENT)
+                    .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                    .header("Referer", "https://www.douyin.com/")
+                    .get()
+                    .build()
+                http.newCall(request).execute().use { response ->
+                    val finalUrl = response.request.url.toString()
+                    ShareLinkParser.extractRoomIdFromUrl(finalUrl)?.let { return it }
+                    val body = response.body?.string().orEmpty()
+                    ShareLinkParser.extractRoomIdFromText(body)?.let { return it }
+                }
+            } catch (error: Exception) {
+                status("短链展开遇到网络问题，正在尝试其他分享地址…")
+            }
+        }
+        return null
     }
 
     private fun buildWsParams(room: RoomContext): LinkedHashMap<String, String> {
@@ -308,7 +353,7 @@ class DouyinAudienceClient(
             .url(url)
             .header("User-Agent", USER_AGENT)
             .header("Origin", "https://live.douyin.com")
-            .header("Referer", "https://live.douyin.com/${room.liveId}")
+            .header("Referer", room.liveId.takeIf { it.isNotBlank() }?.let { "https://live.douyin.com/$it" } ?: "https://live.douyin.com/")
             .header("Cookie", "ttwid=${room.ttwid}")
             .build()
 
