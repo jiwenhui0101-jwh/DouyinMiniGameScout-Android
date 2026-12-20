@@ -365,38 +365,19 @@ class DouyinAudienceClient(
                         webSocket.send(ByteString.of(*ProtoWire.ackFrame(decoded.logId, decoded.internalExt)))
                     }
                     decoded.samples.forEach { sample ->
-                        if (sample.method == "WebcastRoomUserSeqMessage") {
-                            // Field 3 (total) is current online viewers. Field 7
-                            // (totalUser) is cumulative unique users and must not be shown.
-                            val count = sample.total
-                            if (count != null && count > 0L) {
-                                main.post {
-                                    if (!stopped) listener.onCount(
-                                        count.toString(),
-                                        "WebcastRoomUserSeqMessage.total",
-                                        sample.rawSummary
-                                    )
-                                }
-                            } else {
-                                status("收到在线用户序列消息，但当前在线人数值为空；等待下一次实时统计…")
+                        val count = ProtoWire.onlineViewerCount(sample)
+                        if (count != null) {
+                            val source = when (sample.method) {
+                                "WebcastRoomUserSeqMessage" -> "WebcastRoomUserSeqMessage.total"
+                                else -> "WebcastRoomStatsMessage.onlineCount"
                             }
+                            main.post {
+                                if (!stopped) listener.onCount(count.toString(), source, sample.rawSummary)
+                            }
+                        } else if (sample.method == "WebcastRoomUserSeqMessage") {
+                            status("收到在线用户序列消息，但当前在线人数值为空；等待下一次实时统计…")
                         } else if (sample.method == "WebcastRoomStatsMessage") {
-                            // The stats message is accepted only when displayType=1,
-                            // which identifies the metric as online audience count.
-                            val count = if (sample.displayType == 1L) {
-                                sample.displayValue ?: sample.total
-                            } else null
-                            if (count != null && count > 0L) {
-                                main.post {
-                                    if (!stopped) listener.onCount(
-                                        count.toString(),
-                                        "WebcastRoomStatsMessage.onlineCount",
-                                        sample.rawSummary
-                                    )
-                                }
-                            } else {
-                                status("收到辅助统计消息，但不是明确的在线人数指标；不作为人数显示")
-                            }
+                            status("收到辅助统计消息，但不是明确的在线人数指标；不作为人数显示")
                         }
                     }
                 } catch (error: Exception) {
