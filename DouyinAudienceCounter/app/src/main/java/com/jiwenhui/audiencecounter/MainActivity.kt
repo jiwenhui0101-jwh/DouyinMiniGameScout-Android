@@ -33,6 +33,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        DiagnosticLog.info(this, "UI", "MainActivity created; overlay_permission=" + Settings.canDrawOverlays(this))
         window.statusBarColor = Color.rgb(16, 22, 32)
         window.navigationBarColor = Color.rgb(16, 22, 32)
 
@@ -175,16 +176,19 @@ class MainActivity : Activity() {
 
         client = DouyinAudienceClient(signer, object : DouyinAudienceClient.Listener {
             override fun onStatus(message: String) {
+                DiagnosticLog.info(this@MainActivity, "UI_STATUS", message)
                 status.text = "状态：$message"
             }
 
             override fun onRoom(title: String, liveId: String, roomId: String) {
+                DiagnosticLog.info(this@MainActivity, "UI_ROOM", "title=" + title + "; live_id=" + liveId + "; room_id=" + roomId)
                 currentRoomTitle = title
                 roomInfo.text = "直播间：$title\nweb_rid：$liveId\nroom_id：$roomId"
                 FloatingCounterService.update(applicationContext, latestCount, currentRoomTitle)
             }
 
             override fun onCount(countText: String, method: String, detailsText: String) {
+                DiagnosticLog.info(this@MainActivity, "UI_COUNT", "count=" + countText + "; source=" + method)
                 latestCount = countText
                 count.text = countText
                 details.text = "实时数据源：$method\n$detailsText\n\n人数取自在线用户序列消息；每次收到抖音推送都会刷新。"
@@ -193,6 +197,7 @@ class MainActivity : Activity() {
             }
 
             override fun onError(message: String) {
+                DiagnosticLog.warn(this@MainActivity, "UI_ERROR", message)
                 status.text = "状态：$message"
             }
         })
@@ -245,6 +250,7 @@ class MainActivity : Activity() {
     }
 
     private fun ensureOverlayPermission() {
+        DiagnosticLog.info(this, "OVERLAY_PERMISSION", "request; currently_granted=" + Settings.canDrawOverlays(this))
         if (Settings.canDrawOverlays(this)) {
             startFloatingOverlay()
             return
