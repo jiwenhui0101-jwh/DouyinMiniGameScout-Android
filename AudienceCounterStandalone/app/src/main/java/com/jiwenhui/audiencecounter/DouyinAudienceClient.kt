@@ -51,6 +51,7 @@ class DouyinAudienceClient(
     private var socket: WebSocket? = null
     private var heartbeatTask: Runnable? = null
     private var reconnectTask: Runnable? = null
+    private var reconnectAttempt = 0
 
     fun start(input: String) {
         val normalized = input.trim()
@@ -58,6 +59,11 @@ class DouyinAudienceClient(
             listener.onError("先粘贴直播间分享文案、链接或直播间 ID。")
             return
         }
+        reconnectAttempt = 0
+        startInternal(normalized)
+    }
+
+    private fun startInternal(normalized: String) {
         stop()
         lastInput = normalized
         stopped = false
@@ -308,6 +314,7 @@ class DouyinAudienceClient(
 
         socket = wsHttp.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                reconnectAttempt = 0
                 if (stopped) {
                     webSocket.close(1000, "stopped")
                     return
@@ -335,12 +342,12 @@ class DouyinAudienceClient(
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 if (socket !== webSocket) return
-                if (!stopped) scheduleReconnect("连接已关闭（$code），准备重连…")
+                if (!stopped) scheduleReconnect("连接已关闭（$code / $reason）")
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 if (socket !== webSocket) return
-                if (!stopped) scheduleReconnect("连接失败：${t.message ?: "未知错误"}；3 秒后重试")
+                if (!stopped) scheduleReconnect("连接失败：\${t.message ?: "未知错误"}；HTTP=\${response?.code ?: "无响应码"}")
             }
         })
     }
@@ -359,13 +366,16 @@ class DouyinAudienceClient(
     }
 
     private fun scheduleReconnect(message: String) {
-        status(message)
-        reconnectTask?.let(main::removeCallbacks)
+        if (stopped || reconnectTask != null) return
+        reconnectAttempt = (reconnectAttempt + 1).coerceAtMost(5)
+        val delaySeconds = minOf(30L, 3L shl (reconnectAttempt - 1))
+        status("$message；${delaySeconds} 秒后第 ${reconnectAttempt} 次重连")
         val task = Runnable {
-            if (!stopped && lastInput.isNotBlank()) start(lastInput)
+            reconnectTask = null
+            if (!stopped && lastInput.isNotBlank()) startInternal(lastInput)
         }
         reconnectTask = task
-        main.postDelayed(task, 3_000L)
+        main.postDelayed(task, delaySeconds * 1_000L)
     }
 
     private fun randomToken(length: Int): String {
