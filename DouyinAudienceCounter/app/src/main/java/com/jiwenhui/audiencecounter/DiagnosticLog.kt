@@ -122,6 +122,9 @@ object DiagnosticLog {
             Regex("""(?i)(ttwid|msToken|X-Bogus|signature|webid|device_id)=([^&;\s,"']+)""")
         ) { match -> match.groupValues[1] + "=<redacted>" }
         result = result.replace(
+            Regex("""(?i)(["']?(?:ttwid|msToken|X-Bogus|signature|webid|device_id)["']?\s*[:=]\s*["']?)([^"',}&;\s]+)""")
+        ) { match -> match.groupValues[1] + "<redacted>" }
+        result = result.replace(
             Regex("""(?i)(Cookie|Set-Cookie):\s*[^;\r\n]+(?:;[^\r\n]*)?""")
         ) { match -> match.groupValues[1] + ": <redacted>" }
         result = result.replace(
