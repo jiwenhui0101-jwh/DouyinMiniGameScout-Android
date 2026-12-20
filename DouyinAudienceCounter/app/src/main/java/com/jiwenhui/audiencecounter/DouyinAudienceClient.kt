@@ -40,6 +40,12 @@ class DouyinAudienceClient(
         .followSslRedirects(true)
         .callTimeout(25, TimeUnit.SECONDS)
         .build()
+    // Short links may return HTML/JavaScript redirects, so resolve each hop explicitly.
+    private val shortLinkHttp = http.newBuilder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .callTimeout(15, TimeUnit.SECONDS)
+        .build()
     private val wsHttp = OkHttpClient.Builder()
         .pingInterval(10, TimeUnit.SECONDS)
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -118,36 +124,70 @@ class DouyinAudienceClient(
     }
 
     private fun resolveLiveId(input: String): String {
-        extractLiveId(input)?.let { return it }
+        LiveShareParser.extractLiveId(input)?.let { return it }
 
-        val url = Regex("""https?://[^\s，。]+""")
-            .find(input)?.value?.trimEnd(')', '）', '，', ',', '.', '。')
+        val shareUrl = LiveShareParser.findShareUrl(input)
             ?: throw IllegalArgumentException("没有识别到抖音直播链接或数字 ID。")
 
-        val request = Request.Builder()
-            .url(url)
-            .header("User-Agent", USER_AGENT)
-            .header("Referer", "https://www.douyin.com/")
-            .get()
-            .build()
-
-        http.newCall(request).execute().use { response ->
-            val finalUrl = response.request.url.toString()
-            extractLiveId(finalUrl)?.let { return it }
-            val body = response.body?.string().orEmpty()
-            extractLiveId(body)?.let { return it }
-            Regex(""""web_rid"\s*:\s*"?(\d{8,20})""")
-                .find(body)?.groupValues?.getOrNull(1)?.let { return it }
+        var currentUrl = try {
+            Request.Builder().url(shareUrl).build().url
+        } catch (_: Exception) {
+            throw IllegalArgumentException("识别到了分享链接，但链接格式无效。")
         }
-        throw IllegalArgumentException("短链接已访问，但没有解析出 live.douyin.com 房间号。请直接粘贴抖音完整分享文案。")
-    }
+        var lastAddress = currentUrl.toString()
+        val visited = HashSet<String>()
 
-    private fun extractLiveId(value: String): String? {
-        Regex("""https?://(?:www\.)?live\.douyin\.com/(\d{6,20})""")
-            .find(value)?.groupValues?.getOrNull(1)?.let { return it }
-        val trimmed = value.trim()
-        if (trimmed.matches(Regex("""\d{8,20}"""))) return trimmed
-        return null
+        for (hop in 0 until 10) {
+            if (!visited.add(currentUrl.toString())) break
+            status("正在展开抖音分享短链（第 ${hop + 1} 跳）…")
+
+            val request = Request.Builder()
+                .url(currentUrl)
+                .header("User-Agent", USER_AGENT)
+                .header("Referer", "https://www.douyin.com/")
+                .header("Accept", "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8")
+                .header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
+                .get()
+                .build()
+
+            val response = try {
+                shortLinkHttp.newCall(request).execute()
+            } catch (error: Exception) {
+                throw IllegalStateException("短链接访问失败：${error.message ?: "网络错误"}")
+            }
+
+            val responseUrl = response.request.url
+            val responseCode = response.code
+            val location = response.header("Location")
+            val body = try { response.body?.string().orEmpty() } finally { response.close() }
+            lastAddress = responseUrl.toString()
+
+            LiveShareParser.extractLiveId(lastAddress)?.let { return it }
+            LiveShareParser.extractLiveId(body)?.let { return it }
+
+            val redirectText = location
+                ?: LiveShareParser.extractRedirectTarget(body)
+                ?: LiveShareParser.findShareUrl(body)
+
+            if (!redirectText.isNullOrBlank()) {
+                val resolved = responseUrl.resolve(redirectText)
+                    ?: try { Request.Builder().url(redirectText).build().url } catch (_: Exception) { null }
+                if (resolved != null) {
+                    LiveShareParser.extractLiveId(resolved.toString())?.let { return it }
+                    currentUrl = resolved
+                    continue
+                }
+            }
+
+            // Some share pages put the live room id in JSON or a script variable
+            // without using a conventional HTTP Location header.
+            LiveShareParser.extractLiveId(LiveShareParser.decodeRepeated(body))?.let { return it }
+            if (responseCode !in 300..399) break
+        }
+
+        throw IllegalArgumentException(
+            "短链接已访问，但抖音没有返回可识别的 live.douyin.com 房间号。最后跳转地址：$lastAddress。请确认分享链接仍有效。"
+        )
     }
 
     private fun resolveRoom(liveId: String): RoomContext {
@@ -323,14 +363,25 @@ class DouyinAudienceClient(
                         webSocket.send(ByteString.of(*ProtoWire.ackFrame(decoded.logId, decoded.internalExt)))
                     }
                     decoded.samples.forEach { sample ->
-                        val count = when (sample.method) {
-                            "WebcastRoomUserSeqMessage" -> sample.total ?: sample.totalUser
-                            "WebcastRoomStatsMessage" -> sample.displayValue ?: sample.total
-                            else -> null
-                        }
-                        val text = count?.toString() ?: sample.displayText ?: "收到统计消息"
-                        main.post {
-                            if (!stopped) listener.onCount(text, sample.method, sample.rawSummary)
+                        if (sample.method == "WebcastRoomUserSeqMessage") {
+                            // Field 3 (total) is the room's online-user count. Field 7
+                            // is retained as a fallback only when field 3 is absent.
+                            val count = sample.total ?: sample.totalUser
+                            if (count != null && count > 0L) {
+                                main.post {
+                                    if (!stopped) listener.onCount(
+                                        count.toString(),
+                                        "WebcastRoomUserSeqMessage.total",
+                                        sample.rawSummary
+                                    )
+                                }
+                            } else {
+                                status("收到在线用户序列消息，但其中没有有效人数值；等待下一次实时统计…")
+                            }
+                        } else if (sample.method == "WebcastRoomStatsMessage") {
+                            // RoomStatsMessage can describe display/popularity stats.
+                            // Do not present it as a count of real audience members.
+                            status("收到辅助直播统计消息，正在等待真实在线用户序列…")
                         }
                     }
                 } catch (error: Exception) {
