@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import android.graphics.Color
@@ -132,6 +133,39 @@ class MainActivity : Activity() {
             }
         }
         content.addView(copyButton, matchWidthWrap())
+
+        val logButtons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(8), 0, dp(14))
+        }
+        val copyLogButton = Button(this).apply {
+            text = "复制诊断日志"
+            setOnClickListener {
+                val logText = DiagnosticLog.snapshot(this@MainActivity)
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("抖音在线人数诊断日志", logText))
+                status.text = "状态：诊断日志已复制，请粘贴发送给宝宝"
+                DiagnosticLog.info(this@MainActivity, "LOG_EXPORT", "diagnostic log copied to clipboard")
+            }
+        }
+        val shareLogButton = Button(this).apply {
+            text = "分享诊断日志"
+            setOnClickListener {
+                val logText = DiagnosticLog.snapshot(this@MainActivity)
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "抖音在线人数诊断日志")
+                    putExtra(Intent.EXTRA_TEXT, logText)
+                }
+                DiagnosticLog.info(this@MainActivity, "LOG_EXPORT", "diagnostic log share sheet opened")
+                startActivity(Intent.createChooser(send, "分享诊断日志"))
+            }
+        }
+        logButtons.addView(copyLogButton, LinearLayout.LayoutParams(0, dp(52), 1f).apply {
+            marginEnd = dp(8)
+        })
+        logButtons.addView(shareLogButton, LinearLayout.LayoutParams(0, dp(52), 1f))
+        content.addView(logButtons)
 
         signer = SignWebView(this).apply {
             alpha = 0f
