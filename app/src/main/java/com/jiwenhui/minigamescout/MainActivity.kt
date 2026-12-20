@@ -85,7 +85,7 @@ Logger.log("版本信息直接读取自 Android 已安装 APK，不使用硬编�
         }
 
         val title = TextView(this).apply {
-            text = "小游戏缓存监控"
+            text = "小游戏资源与本地数据监测"
             textSize = 24f
             setTextColor(0xFF172033.toInt())
             gravity = Gravity.CENTER_VERTICAL
@@ -94,7 +94,7 @@ Logger.log("版本信息直接读取自 Android 已安装 APK，不使用硬编�
         root.addView(title, LinearLayout.LayoutParams(-1, -2))
 
         val intro = TextView(this).apply {
-            text = "先请求 Root，再开始监控。发现 launchcache 中新的或更新的 AppID 后，会等待缓存稳定再导出。"
+            text = "先请求 Root，再开始监控。除捕获小游戏缓存外，还会每 3 秒只读监测《我的快递人生》相关沙箱、WebView 本地存储和数据库候选文件的变化（路径、修改时间、大小）；不读取文件内容、不修改源数据、不上传信息。目标 AppID：" + Config.COURIER_GAME_APPID
             textSize = 13f
             setTextColor(0xFF536176.toInt())
             setPadding(0, 0, 0, dp(10))
@@ -111,7 +111,7 @@ Logger.log("版本信息直接读取自 Android 已安装 APK，不使用硬编�
 
         addButton(root, "检查 Root 授权", ::requestRoot)
         addButton(root, "打开 KernelSU 管理器（手动授权）", ::openKernelSUManager)
-        addButton(root, "开始监控", ::startMonitoring)
+        addButton(root, "开始缓存 + 本地数据监测", ::startMonitoring)
         addButton(root, "停止监控", ::stopMonitoring)
         addButton(root, "选择/查看导出目录", ::openExportDirectory)
         addButton(root, "加入电池优化白名单", ::requestBatteryWhitelist)

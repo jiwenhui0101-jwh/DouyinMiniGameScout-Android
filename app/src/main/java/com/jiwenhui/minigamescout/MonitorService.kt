@@ -27,6 +27,7 @@ class MonitorService : Service() {
     private val lastSeenMtime = LinkedHashMap<String, Long>()
     private val lastExportedMtime = LinkedHashMap<String, Long>()
     private val pending = LinkedHashMap<String, PendingApp>()
+    private var gameDataBaseline: Map<String, String>? = null
 
     @Volatile private var recentAppId = "—"
     @Volatile private var recentOutputDir = "—"
@@ -134,6 +135,20 @@ class MonitorService : Service() {
             } else {
                 Logger.log("基线扫描失败；后续轮询会继续尝试建立基线。")
             }
+            val initialGameData = GameDataInspector.snapshot()
+            if (initialGameData != null) {
+                gameDataBaseline = initialGameData.files
+                Logger.log(
+                    "《我的快递人生》本地数据监测基线已建立：AppID=${Config.COURIER_GAME_APPID}，" +
+                        "候选文件=${initialGameData.files.size}，可访问目录=${initialGameData.roots.size}。" +
+                        "本功能只观察文件路径/时间/大小，不读取内容或修改源数据。"
+                )
+                if (initialGameData.roots.isNotEmpty()) {
+                    Logger.log("已监测目录：" + initialGameData.roots.joinToString("；"))
+                }
+            } else {
+                Logger.log("《我的快递人生》本地数据首轮扫描失败；后续轮询会重试。")
+            }
             updateNotification()
             handler.postDelayed(pollTask, Config.POLL_MS)
         }
@@ -216,7 +231,42 @@ class MonitorService : Service() {
         return snapshot
     }
 
+    private fun pollGameDataChanges() {
+        val current = GameDataInspector.snapshot() ?: return
+        val previous = gameDataBaseline
+        if (previous == null) {
+            gameDataBaseline = current.files
+            Logger.log(
+                "《我的快递人生》本地数据监测重新建立基线：候选文件=${current.files.size}，" +
+                    "可访问目录=${current.roots.size}。"
+            )
+            if (current.roots.isNotEmpty()) {
+                Logger.log("已监测目录：" + current.roots.joinToString("；"))
+            }
+            return
+        }
+
+        val added = current.files.keys.filter { it !in previous }
+        val changed = current.files.keys.filter { it in previous && current.files[it] != previous[it] }
+        val removed = previous.keys.filter { it !in current.files }
+        if (added.isEmpty() && changed.isEmpty() && removed.isEmpty()) return
+
+        Logger.log(
+            "《我的快递人生》候选本地文件发生变化：新增=${added.size}，修改=${changed.size}，消失=${removed.size}。" +
+                "这只是文件元数据变化，需结合游戏内操作确认是否为存档。"
+        )
+        (added + changed).take(20).forEach { path ->
+            Logger.log("候选文件变化：${if (path in added) "新增" else "修改"} | $path | ${current.files[path]}")
+        }
+        removed.take(10).forEach { path -> Logger.log("候选文件消失：$path") }
+        if (added.size + changed.size > 20 || removed.size > 10) {
+            Logger.log("其余变化已汇总，避免运行日志过长。")
+        }
+        gameDataBaseline = current.files
+    }
+
     private fun pollOnce() {
+        pollGameDataChanges()
         val current = scanLaunchCache()
         if (current == null) {
             updateNotification()
