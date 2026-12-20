@@ -22,7 +22,7 @@ jobs:
 
       - name: Download and verify original image
         env:
-          AIBO_DOWNLOAD_URL: "https://uc849535fff4e9424655f8bb21be.dl.dropboxusercontent.com/cd/0/get/DOJVE4RX9MmIAlLu8hUbRUfTgEBfhd-mB8VR_pEAg71TrEY_QOhfZaZ7AvJ0XmLO5CCbUVAieO24qLGxPZgjoOFZ2fbDvSoIYiJ7o85_KSVaZIh71Qeg3zyQyq6-t5WQrn5eGN3TZy0WIurEUzzSI-ovnnc1TmbRRa87mh7WktDRIQ/file?c_luid=f4076659"
+          AIBO_DOWNLOAD_URL: "https://uca7b45fbcd6893daa8106535a8d.dl.dropboxusercontent.com/cd/0/get/DOJhnR7nzBWj-obPwf3aFDKRWocHHpNnOFqxsZzf4DMKCJ-DNV3c6Or81wEbfJRYC_EZk0Zyrwis6olE5pDts62cGlOdXD_gB9sPZUtUy7uYBXiFgcMSUhmXT3G0bNxKQfgLfWzWZx5BIQ4OT39BEp-H9tK8U6ZdE_oJnP-FftVzBg/file?c_luid=f4076659"
         shell: bash
         run: |
           set -euo pipefail
