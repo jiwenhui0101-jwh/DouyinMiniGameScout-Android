@@ -150,10 +150,14 @@ class DouyinAudienceClient(
     }
 
     private fun resolveLiveId(input: String): String {
-        LiveShareParser.extractLiveId(input)?.let { return it }
+        LiveShareParser.extractLiveId(input)?.let {
+            DiagnosticLog.info(signer.context, "SHARE_PARSE", "输入内容直接提取 room id=" + it)
+            return it
+        }
 
         val shareUrl = LiveShareParser.findShareUrl(input)
             ?: throw IllegalArgumentException("没有识别到抖音直播链接或数字 ID。")
+        DiagnosticLog.info(signer.context, "SHARE_PARSE", "提取分享链接成功; url=" + shareUrl)
 
         var currentUrl = try {
             Request.Builder().url(shareUrl).build().url
@@ -165,6 +169,7 @@ class DouyinAudienceClient(
 
         for (hop in 0 until 10) {
             if (!visited.add(currentUrl.toString())) break
+            DiagnosticLog.info(signer.context, "SHORT_HOP", "hop=" + (hop + 1) + "; request=" + currentUrl)
             status("正在展开抖音分享短链（第 ${hop + 1} 跳）…")
 
             val request = Request.Builder()
@@ -185,25 +190,52 @@ class DouyinAudienceClient(
             val responseUrl = response.request.url
             val responseCode = response.code
             val location = response.header("Location")
+            val contentType = response.header("Content-Type").orEmpty()
             val body = try { response.body?.string().orEmpty() } finally { response.close() }
             lastAddress = responseUrl.toString()
+            DiagnosticLog.info(
+                signer.context,
+                "SHORT_RESPONSE",
+                "hop=" + (hop + 1) + "; code=" + responseCode +
+                    "; final=" + responseUrl + "; location=" + (location ?: "(none)") +
+                    "; type=" + contentType + "; body_chars=" + body.length +
+                    "; has_web_rid=" + body.contains("web_rid", true) +
+                    "; has_live_url=" + body.contains("live.douyin.com", true)
+            )
 
-            LiveShareParser.extractLiveId(lastAddress)?.let { return it }
-            LiveShareParser.extractLiveId(body)?.let { return it }
+            LiveShareParser.extractLiveId(lastAddress)?.let {
+                DiagnosticLog.info(signer.context, "SHORT_RESULT", "room id extracted from final URL=" + it)
+                return it
+            }
+            LiveShareParser.extractLiveId(body)?.let {
+                DiagnosticLog.info(signer.context, "SHORT_RESULT", "room id extracted from response body=" + it)
+                return it
+            }
 
             val redirectText = location
                 ?: LiveShareParser.extractRedirectTarget(body)
                 ?: LiveShareParser.findShareUrl(body)
+            DiagnosticLog.info(signer.context, "SHORT_REDIRECT", "redirect_candidate=" + (redirectText ?: "(none)"))
 
             if (!redirectText.isNullOrBlank()) {
                 val decodedTarget = LiveShareParser.decodeRepeated(redirectText)
-                LiveShareParser.extractLiveId(decodedTarget)?.let { return it }
+                DiagnosticLog.info(signer.context, "SHORT_REDIRECT", "decoded_target=" + decodedTarget)
+                LiveShareParser.extractLiveId(decodedTarget)?.let {
+                    DiagnosticLog.info(signer.context, "SHORT_RESULT", "room id extracted from redirect target=" + it)
+                    return it
+                }
                 val resolved = responseUrl.resolve(decodedTarget)
                     ?: try { Request.Builder().url(decodedTarget).build().url } catch (_: Exception) { null }
                 if (resolved != null) {
-                    LiveShareParser.extractLiveId(resolved.toString())?.let { return it }
+                    DiagnosticLog.info(signer.context, "SHORT_REDIRECT", "resolved_url=" + resolved)
+                    LiveShareParser.extractLiveId(resolved.toString())?.let {
+                        DiagnosticLog.info(signer.context, "SHORT_RESULT", "room id extracted from resolved URL=" + it)
+                        return it
+                    }
                     currentUrl = resolved
                     continue
+                } else {
+                    DiagnosticLog.warn(signer.context, "SHORT_REDIRECT", "redirect candidate could not be parsed as URL")
                 }
             }
 
@@ -213,6 +245,7 @@ class DouyinAudienceClient(
             if (responseCode !in 300..399) break
         }
 
+        DiagnosticLog.warn(signer.context, "SHORT_FAIL", "no live room id after 10 hops; last=" + lastAddress)
         throw IllegalArgumentException(
             "短链接已访问，但抖音没有返回可识别的 live.douyin.com 房间号。最后跳转地址：$lastAddress。请确认分享链接仍有效。"
         )
