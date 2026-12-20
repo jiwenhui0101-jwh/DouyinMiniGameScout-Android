@@ -15,7 +15,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 23
     steps:
       - name: Checkout isolated build branch
         uses: actions/checkout@v4
@@ -58,12 +58,25 @@ jobs:
           echo "Pinned signer verified: $ACTUAL"
 
       - name: Run unit tests and build debug APK
+        timeout-minutes: 19
         shell: bash
         run: |
-          set -o pipefail
-          gradle --no-daemon --stacktrace --max-workers=2 \
+          set -euo pipefail
+          echo "Java: $(java -version 2>&1 | head -n 1)"
+          echo "Gradle: $(gradle --version | grep '^Gradle ' | head -n 1)"
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          set +e
+          timeout 18m gradle --no-daemon --stacktrace --info --console=plain --max-workers=2 \
             -p AudienceCounterStandalone \
             :app:testDebugUnitTest :app:assembleDebug 2>&1 | tee build.log
+          result=${PIPESTATUS[0]}
+          set -e
+          echo "Gradle exit code: $result"
+          if [ "$result" -ne 0 ]; then
+            echo "----- Last 160 lines of build.log -----"
+            tail -n 160 build.log || true
+            exit "$result"
+          fi
 
       - name: Verify APK
         if: success()
