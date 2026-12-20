@@ -1,6 +1,7 @@
 package com.jiwenhui.audiencecounter
 
 import android.app.Activity
+import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.graphics.Color
@@ -58,9 +59,9 @@ class MainActivity : Activity() {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(
-                    Color.argb(50, 4, 8, 16),
-                    Color.argb(150, 4, 9, 18),
-                    Color.argb(225, 4, 9, 18)
+                    Color.argb(8, 4, 8, 16),
+                    Color.argb(16, 4, 9, 18),
+                    Color.argb(30, 4, 9, 18)
                 )
             )
         }
@@ -121,7 +122,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(13), dp(8), dp(15), dp(8))
-            background = rounded(Color.argb(190, 9, 18, 31), Color.argb(85, 255, 255, 255), dp(30))
+            background = rounded(Color.argb(105, 9, 18, 31), Color.argb(115, 255, 255, 255), dp(30))
         }
         statusDot = View(this).apply {
             background = rounded(Color.rgb(255, 190, 105), null, dp(99))
@@ -129,21 +130,21 @@ class MainActivity : Activity() {
         statusPill.addView(statusDot, LinearLayout.LayoutParams(dp(8), dp(8)).apply {
             marginEnd = dp(9)
         })
-        statusLabel = makeText("等待获取", 12f, Color.rgb(235, 241, 249), true)
+        statusLabel = makeText("已停止", 12f, Color.rgb(235, 241, 249), true)
         statusPill.addView(statusLabel, wrapParams())
         page.addView(statusPill, wrapParams().apply { bottomMargin = dp(18) })
 
         val tutorial = makeCard()
         tutorial.addView(makeText("使用教程", 17f, Color.WHITE, true))
         tutorial.addView(makeText(
-            "三步开始获取直播间真实在线人数",
+            "复制抖音直播间分享文案，回来点按钮即可自动连接",
             12f,
-            Color.rgb(183, 198, 217),
+            Color.rgb(235, 239, 246),
             false
         ).apply { setPadding(0, dp(4), 0, dp(14)) })
         addStep(tutorial, "01", "打开抖音直播间", "点击分享，复制完整的直播间分享文案。")
-        addStep(tutorial, "02", "粘贴分享内容", "返回本软件，把刚才复制的文案粘贴到下方输入框。")
-        addStep(tutorial, "03", "连接并获取人数", "成功收到人数后，可拖动灵动岛查看实时变化。")
+        addStep(tutorial, "02", "回到本软件", "点击下方按钮，自动粘贴剪贴板中的分享内容。")
+        addStep(tutorial, "03", "自动获取人数", "灵动岛显示人数后，点一下即可返回本软件。")
         page.addView(tutorial, matchParams().apply { bottomMargin = dp(14) })
 
         val linkCard = makeCard()
@@ -156,7 +157,7 @@ class MainActivity : Activity() {
         ).apply { setPadding(0, dp(5), 0, dp(12)) })
 
         input = EditText(this).apply {
-            hint = "在这里粘贴抖音直播间分享文案…"
+            hint = "复制分享文案后点下方按钮自动粘贴，也可在此手动输入…"
             textSize = 14f
             minLines = 3
             maxLines = 5
@@ -165,7 +166,7 @@ class MainActivity : Activity() {
             setHintTextColor(Color.rgb(150, 165, 186))
             setPadding(dp(14), dp(13), dp(14), dp(13))
             background = rounded(
-                Color.argb(145, 7, 15, 27),
+                Color.argb(85, 7, 15, 27),
                 Color.argb(100, 180, 201, 229),
                 dp(15)
             )
@@ -178,7 +179,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val startButton = actionButton(
-            "连接并获取人数",
+            "粘贴链接并获取人数",
             Color.rgb(255, 184, 106),
             Color.rgb(38, 27, 22),
             null
@@ -200,8 +201,8 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(dp(16), dp(16), dp(16), dp(16))
             background = rounded(
-                Color.argb(145, 7, 14, 25),
-                Color.argb(75, 255, 255, 255),
+                Color.argb(78, 7, 14, 25),
+                Color.argb(125, 255, 255, 255),
                 dp(18)
             )
         }
@@ -230,7 +231,7 @@ class MainActivity : Activity() {
         root.addView(signer, FrameLayout.LayoutParams(dp(1), dp(1)))
         setContentView(root)
 
-        RuntimeDiagnostics.log(this, "app_started version=0.4.0-live-island-redesign")
+        RuntimeDiagnostics.log(this, "app_started version=0.5.0-api-live-count-clipboard")
         setStatus("已停止", Color.rgb(255, 158, 135))
 
         client = DouyinAudienceClient(signer, object : DouyinAudienceClient.Listener {
@@ -275,7 +276,7 @@ class MainActivity : Activity() {
         })
 
         startButton.setOnClickListener {
-            requestPermissionOrConnect()
+            pasteClipboardAndConnect()
         }
         stopButton.setOnClickListener {
             client.stop()
@@ -285,6 +286,33 @@ class MainActivity : Activity() {
             RuntimeDiagnostics.log(this, "user_stopped_connection")
             setStatus("已停止", Color.rgb(255, 158, 135))
         }
+    }
+
+    private fun pasteClipboardAndConnect() {
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        val copiedText = clipboard.primaryClip
+            ?.takeIf { it.itemCount > 0 }
+            ?.getItemAt(0)
+            ?.coerceToText(this)
+            ?.toString()
+            ?.trim()
+            .orEmpty()
+        val textToConnect = when {
+            copiedText.isNotBlank() -> copiedText
+            input.text.isNotBlank() -> input.text.toString().trim()
+            else -> ""
+        }
+        if (textToConnect.isBlank()) {
+            Toast.makeText(
+                this,
+                "请先在抖音直播间点击分享并复制完整文案，再回来点此按钮。",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        input.setText(textToConnect)
+        input.setSelection(input.text.length)
+        requestPermissionOrConnect()
     }
 
     private fun requestPermissionOrConnect() {
@@ -362,8 +390,8 @@ class MainActivity : Activity() {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(17), dp(17), dp(17), dp(17))
         background = rounded(
-            Color.argb(198, 8, 17, 30),
-            Color.argb(70, 220, 232, 248),
+            Color.argb(82, 8, 17, 30),
+            Color.argb(115, 220, 232, 248),
             dp(22)
         )
         elevation = dp(3).toFloat()
@@ -400,6 +428,7 @@ class MainActivity : Activity() {
             textSize = size
             setTextColor(color)
             includeFontPadding = false
+            setShadowLayer(dp(2).toFloat(), 0f, dp(1).toFloat(), Color.argb(180, 0, 0, 0))
             if (bold) setTypeface(typeface, Typeface.BOLD)
         }
 

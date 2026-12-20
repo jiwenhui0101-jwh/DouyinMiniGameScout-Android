@@ -1,6 +1,7 @@
 package com.jiwenhui.audiencecounter
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
@@ -142,6 +143,7 @@ class FloatingIsland(private val context: Context) {
         var downY = 0f
         var startX = 0
         var startY = 0
+        var moved = false
         view.setOnTouchListener { _, event ->
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
@@ -149,17 +151,38 @@ class FloatingIsland(private val context: Context) {
                     downY = event.rawY
                     startX = params.x
                     startY = params.y
+                    moved = false
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    params.x = startX + (event.rawX - downX).toInt()
-                    params.y = startY + (event.rawY - downY).toInt()
-                    try {
-                        windowManager.updateViewLayout(view, params)
-                    } catch (_: Exception) { }
+                    val dx = event.rawX - downX
+                    val dy = event.rawY - downY
+                    if (kotlin.math.abs(dx) > dp(8) || kotlin.math.abs(dy) > dp(8)) {
+                        moved = true
+                        params.x = startX + dx.toInt()
+                        params.y = startY + dy.toInt()
+                        try {
+                            windowManager.updateViewLayout(view, params)
+                        } catch (_: Exception) { }
+                    }
                     true
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> true
+                MotionEvent.ACTION_UP -> {
+                    if (!moved) {
+                        val intent = Intent(context, MainActivity::class.java).apply {
+                            addFlags(
+                                Intent.FLAG_ACTIVITY_NEW_TASK or
+                                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+                            )
+                        }
+                        try {
+                            context.startActivity(intent)
+                        } catch (_: Exception) { }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> true
                 else -> false
             }
         }

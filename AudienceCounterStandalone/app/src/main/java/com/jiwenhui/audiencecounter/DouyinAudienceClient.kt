@@ -11,7 +11,6 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
-import com.google.gson.JsonParser
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlin.random.Random
@@ -27,20 +26,32 @@ class DouyinAudienceClient(
         fun onError(message: String)
     }
 
+    private enum class CountEndpoint { APP_SHARE_ROOM_ID, WEB_RID }
+
     private data class RoomContext(
         val liveId: String,
         val roomId: String,
         val title: String,
         val ttwid: String,
-        val userUniqueId: String
+        val userUniqueId: String,
+        val countEndpoint: CountEndpoint,
+        val initialCount: Long?
     )
 
     private val main = Handler(Looper.getMainLooper())
     private val io = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val countIo = java.util.concurrent.Executors.newSingleThreadExecutor()
     private val http = OkHttpClient.Builder()
         .followRedirects(true)
         .followSslRedirects(true)
         .callTimeout(25, TimeUnit.SECONDS)
+        .build()
+    private val countHttp = OkHttpClient.Builder()
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .callTimeout(8, TimeUnit.SECONDS)
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(5, TimeUnit.SECONDS)
         .build()
     private val wsHttp = OkHttpClient.Builder()
         .pingInterval(10, TimeUnit.SECONDS)
@@ -53,9 +64,12 @@ class DouyinAudienceClient(
     @Volatile private var socket: WebSocket? = null
     private var heartbeatTask: Runnable? = null
     private var watchdogTask: Runnable? = null
+    private var countPollTask: Runnable? = null
     private var reconnectTask: Runnable? = null
     private var reconnectAttempt = 0
     @Volatile private var lastInboundAtMs = 0L
+    @Volatile private var lastApiCountAtMs = 0L
+    @Volatile private var lastApiCountText: String? = null
     private var connectionOpenedAtMs = 0L
 
     fun start(input: String) {
@@ -83,6 +97,20 @@ class DouyinAudienceClient(
                 main.post {
                     if (stopped) return@post
                     listener.onRoom(room.title, room.liveId, room.roomId)
+                    room.initialCount?.let { count ->
+                        lastApiCountAtMs = SystemClock.elapsedRealtime()
+                        lastApiCountText = count.toString()
+                        listener.onCount(
+                            count.toString(),
+                            if (room.countEndpoint == CountEndpoint.APP_SHARE_ROOM_ID) {
+                                "DouyinReflowRoomUserCount"
+                            } else {
+                                "DouyinWebEnterRoomViewStats"
+                            },
+                            "initial_count=$count; source=${room.countEndpoint}"
+                        )
+                    }
+                    startCountPolling(room)
                     listener.onStatus("直播间已识别，正在本机生成连接签名…")
                     signer.sign(md5) { result ->
                         if (stopped) return@sign
@@ -108,10 +136,14 @@ class DouyinAudienceClient(
         stopped = true
         heartbeatTask?.let(main::removeCallbacks)
         watchdogTask?.let(main::removeCallbacks)
+        countPollTask?.let(main::removeCallbacks)
         reconnectTask?.let(main::removeCallbacks)
         heartbeatTask = null
         watchdogTask = null
+        countPollTask = null
         reconnectTask = null
+        lastApiCountAtMs = 0L
+        lastApiCountText = null
         connectionOpenedAtMs = 0L
         socket?.close(1000, "user stopped")
         socket = null
@@ -122,6 +154,9 @@ class DouyinAudienceClient(
         io.shutdownNow()
         wsHttp.dispatcher.executorService.shutdown()
         wsHttp.connectionPool.evictAll()
+        countHttp.dispatcher.executorService.shutdown()
+        countHttp.connectionPool.evictAll()
+        countIo.shutdownNow()
         http.dispatcher.executorService.shutdown()
         http.connectionPool.evictAll()
     }
@@ -179,8 +214,7 @@ class DouyinAudienceClient(
     }
 
     private fun resolveRoom(input: String): RoomContext {
-        // The PK APK follows the short URL and accepts the expanded
-        // webcast.amemv.com/douyin/webcast/reflow/<room_id> App-share format.
+        // App-share links carry an internal room_id, not the web_rid used by the PC web endpoint.
         val sharedRoomId = ShareLinkParser.extractRoomIdFromText(input)
             ?: resolveRoomIdFromShortLink(input)
         val liveId = if (sharedRoomId == null) resolveLiveId(input) else ""
@@ -199,8 +233,22 @@ class DouyinAudienceClient(
 
         val userUniqueId = (7_300_000_000_000_000_000L + Random.nextLong(0L, 100_000_000_000_000L)).toString()
         if (sharedRoomId != null) {
-            status("已从抖音 App 分享短链解析出内部 room_id，正在建立 WebSocket…")
-            return RoomContext("", sharedRoomId, "抖音直播间", ttwid, userUniqueId)
+            status("已识别 App 分享 room_id，正在读取当前在线人数…")
+            val info = try {
+                fetchReflowRoomInfo(sharedRoomId, ttwid, http)
+            } catch (_: Exception) {
+                status("房间资料接口暂不可用，将继续使用 WebSocket 推送")
+                null
+            }
+            return RoomContext(
+                liveId = info?.webRid.orEmpty(),
+                roomId = sharedRoomId,
+                title = info?.title?.takeIf { it.isNotBlank() } ?: "抖音直播间",
+                ttwid = ttwid,
+                userUniqueId = userUniqueId,
+                countEndpoint = CountEndpoint.APP_SHARE_ROOM_ID,
+                initialCount = info?.onlineCount
+            )
         }
 
         val pageCookie = "ttwid=$ttwid; msToken=${randomToken(48)}; __ac_nonce=0123407cc00a9e438deb4"
@@ -214,8 +262,34 @@ class DouyinAudienceClient(
         val resolvedPageUrl = pageResponse.request.url.toString()
         pageResponse.close()
         val finalLiveId = ShareLinkParser.extractLiveIdFromText(resolvedPageUrl) ?: liveId
+        val info = fetchWebEnterRoomInfo(finalLiveId, ttwid, http)
+            ?: throw IllegalStateException("无法从网页直播接口取得直播间信息。")
+        val roomId = info.roomId
+            ?: throw IllegalStateException("无法从网页直播接口解析内部 room_id。")
+        return RoomContext(
+            liveId = finalLiveId,
+            roomId = roomId,
+            title = info.title?.takeIf { it.isNotBlank() } ?: "抖音直播间",
+            ttwid = ttwid,
+            userUniqueId = userUniqueId,
+            countEndpoint = CountEndpoint.WEB_RID,
+            initialCount = info.onlineCount
+        )
+    }
 
-        val enterUrl = HttpUrl.Builder()
+    private fun reflowRoomUrl(roomId: String): HttpUrl =
+        HttpUrl.Builder()
+            .scheme("https")
+            .host("webcast.amemv.com")
+            .addPathSegments("webcast/room/reflow/info/")
+            .addQueryParameter("type_id", "0")
+            .addQueryParameter("live_id", "1")
+            .addQueryParameter("room_id", roomId)
+            .addQueryParameter("app_id", "1128")
+            .build()
+
+    private fun webEnterRoomUrl(webRid: String): HttpUrl =
+        HttpUrl.Builder()
             .scheme("https")
             .host("live.douyin.com")
             .addPathSegments("webcast/room/web/enter/")
@@ -234,30 +308,105 @@ class DouyinAudienceClient(
             .addQueryParameter("browser_version", USER_AGENT)
             .addQueryParameter("browser_online", "true")
             .addQueryParameter("tz_name", "Asia/Shanghai")
-            .addQueryParameter("web_rid", finalLiveId)
+            .addQueryParameter("web_rid", webRid)
             .build()
 
-        val enterRequest = Request.Builder()
-            .url(enterUrl)
+    private fun fetchReflowRoomInfo(
+        roomId: String,
+        ttwid: String,
+        client: OkHttpClient
+    ): DouyinRoomCountInfo? {
+        val request = Request.Builder()
+            .url(reflowRoomUrl(roomId))
             .header("User-Agent", USER_AGENT)
-            .header("Referer", "https://live.douyin.com/$finalLiveId")
+            .header("Referer", "https://www.douyin.com/")
             .header("Cookie", "ttwid=$ttwid")
+            .header("Accept", "application/json, text/plain, */*")
             .get()
             .build()
-
-        val jsonText = http.newCall(enterRequest).execute().use { response ->
-            if (!response.isSuccessful) throw IllegalStateException("直播间信息请求失败：HTTP ${response.code}")
-            response.body?.string() ?: throw IllegalStateException("抖音没有返回直播间信息。")
+        return client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw IllegalStateException("分享房间资料请求 HTTP ${response.code}")
+            DouyinRoomCountParser.parseReflowInfo(response.body?.string().orEmpty())
         }
-        val root = JsonParser.parseString(jsonText).asJsonObject
-        val data = root.getAsJsonObject("data") ?: throw IllegalStateException("返回数据中没有 data 字段。")
-        val roomId = data.get("enter_room_id")?.asString
-            ?.takeIf { it.isNotBlank() && it != "0" }
-            ?: data.getAsJsonArray("data")?.firstOrNull()?.asJsonObject?.get("id_str")?.asString
-            ?: throw IllegalStateException("无法从分享链接解析直播 room_id。")
-        val firstRoom = data.getAsJsonArray("data")?.firstOrNull()?.asJsonObject
-        val title = firstRoom?.get("title")?.asString?.takeIf { it.isNotBlank() } ?: "抖音直播间"
-        return RoomContext(finalLiveId, roomId, title, ttwid, userUniqueId)
+    }
+
+    private fun fetchWebEnterRoomInfo(
+        webRid: String,
+        ttwid: String,
+        client: OkHttpClient
+    ): DouyinRoomCountInfo? {
+        val request = Request.Builder()
+            .url(webEnterRoomUrl(webRid))
+            .header("User-Agent", USER_AGENT)
+            .header("Referer", "https://live.douyin.com/$webRid")
+            .header("Cookie", "ttwid=$ttwid")
+            .header("Accept", "application/json, text/plain, */*")
+            .get()
+            .build()
+        return client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw IllegalStateException("网页直播资料请求 HTTP ${response.code}")
+            DouyinRoomCountParser.parseWebEnterInfo(response.body?.string().orEmpty())
+        }
+    }
+
+    private fun fetchCurrentApiCount(room: RoomContext): Pair<Long, String>? {
+        val info = when (room.countEndpoint) {
+            CountEndpoint.APP_SHARE_ROOM_ID ->
+                fetchReflowRoomInfo(room.roomId, room.ttwid, countHttp)
+            CountEndpoint.WEB_RID ->
+                fetchWebEnterRoomInfo(room.liveId, room.ttwid, countHttp)
+        } ?: return null
+        val count = info.onlineCount ?: return null
+        val source = if (room.countEndpoint == CountEndpoint.APP_SHARE_ROOM_ID) {
+            "DouyinReflowRoomUserCount"
+        } else {
+            "DouyinWebEnterRoomViewStats"
+        }
+        return count to source
+    }
+
+    private fun startCountPolling(room: RoomContext) {
+        countPollTask?.let(main::removeCallbacks)
+        val task = object : Runnable {
+            override fun run() {
+                if (stopped) return
+                try {
+                    countIo.execute {
+                        try {
+                            val latest = fetchCurrentApiCount(room)
+                            if (latest != null && !stopped) {
+                                val (count, source) = latest
+                                lastApiCountAtMs = SystemClock.elapsedRealtime()
+                                val value = count.toString()
+                                val changed = lastApiCountText != value
+                                lastApiCountText = value
+                                if (changed) {
+                                    main.post {
+                                        if (!stopped) {
+                                            listener.onCount(
+                                                value,
+                                                source,
+                                                "count=$value; interval=3500ms; source=$source"
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        } catch (_: Exception) {
+                            // The socket remains the fallback when the room-info endpoint is temporarily unavailable.
+                        } finally {
+                            main.post {
+                                if (!stopped) main.postDelayed(this, 3_500L)
+                            }
+                        }
+                    }
+                } catch (_: Exception) {
+                    if (!stopped) main.postDelayed(this, 3_500L)
+                }
+            }
+        }
+        countPollTask = task
+        main.post(task)
     }
 
     private fun resolveRoomIdFromShortLink(raw: String): String? {
@@ -391,8 +540,13 @@ class DouyinAudienceClient(
                     }
                     decoded.samples.forEach { sample ->
                         val countText = selectAudienceCount(sample) ?: return@forEach
-                        main.post {
-                            if (!stopped) listener.onCount(countText, sample.method, sample.rawSummary)
+                        val apiFresh = SystemClock.elapsedRealtime() - lastApiCountAtMs < 12_000L
+                        if (apiFresh) {
+                            status("WebSocket 候选人数=$countText；API 房间人数保持主显示")
+                        } else {
+                            main.post {
+                                if (!stopped) listener.onCount(countText, sample.method, sample.rawSummary)
+                            }
                         }
                     }
                 } catch (error: Exception) {

@@ -11,8 +11,8 @@ android {
         applicationId = "com.jiwenhui.audiencecounter"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.4.1-two-state-status"
+        versionCode = 8
+        versionName = "0.5.0-api-live-count-clipboard"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
