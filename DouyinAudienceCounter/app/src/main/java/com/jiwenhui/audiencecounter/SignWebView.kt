@@ -19,7 +19,7 @@ class SignWebView(context: Context) : WebView(context) {
         webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 pageReady = true
-                DiagnosticLog.info(context, "SIGN_WEBVIEW", "sign page loaded; url=" + url)
+                DiagnosticLog.info(this.context, "SIGN_WEBVIEW", "sign page loaded; url=" + url)
                 val queued = pending.toList()
                 pending.clear()
                 queued.forEach { (md5, callback) -> evaluateSign(md5, callback) }
@@ -31,7 +31,7 @@ class SignWebView(context: Context) : WebView(context) {
     fun isPageReady(): Boolean = pageReady
 
     fun sign(md5: String, callback: (Result<String>) -> Unit) {
-        DiagnosticLog.info(context, "SIGN_WEBVIEW", "sign requested; page_ready=" + pageReady + "; md5=" + md5)
+        DiagnosticLog.info(this.context, "SIGN_WEBVIEW", "sign requested; page_ready=" + pageReady + "; md5=" + md5)
         if (!pageReady) {
             pending += md5 to callback
         } else {
@@ -48,15 +48,15 @@ class SignWebView(context: Context) : WebView(context) {
                 } else {
                     val signature = JSONArray("[$raw]").getString(0)
                     if (signature.isBlank()) {
-                        DiagnosticLog.warn(context, "SIGN_WEBVIEW", "JS returned blank signature; raw=" + raw.take(180))
+                        DiagnosticLog.warn(this.context, "SIGN_WEBVIEW", "JS returned blank signature; raw=" + raw.take(180))
                         callback(Result.failure(IllegalStateException("签名结果为空")))
                     } else {
-                        DiagnosticLog.info(context, "SIGN_WEBVIEW", "JS signature generated; chars=" + signature.length)
+                        DiagnosticLog.info(this.context, "SIGN_WEBVIEW", "JS signature generated; chars=" + signature.length)
                         callback(Result.success(signature))
                     }
                 }
             } catch (error: Exception) {
-                DiagnosticLog.error(context, "SIGN_WEBVIEW", error, "raw=" + (raw ?: "null").take(180))
+                DiagnosticLog.error(this.context, "SIGN_WEBVIEW", error, "raw=" + (raw ?: "null").take(180))
                 callback(Result.failure(error))
             }
         }
