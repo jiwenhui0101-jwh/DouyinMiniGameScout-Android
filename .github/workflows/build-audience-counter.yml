@@ -87,7 +87,7 @@ jobs:
           AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
           test -s "$APK"
           BADGING="$("$AAPT" dump badging "$APK")"
-          echo "$BADGING" | grep -F "package: name='com.jiwenhui.audiencecounter' versionCode='4' versionName='0.3.1-app-share-reflow'"
+          echo "$BADGING" | grep -F "package: name='com.jiwenhui.audiencecounter' versionCode='5' versionName='0.3.2-websocket-https-fix'"
           echo "$("$AAPT" dump permissions "$APK")" | grep -F 'android.permission.SYSTEM_ALERT_WINDOW'
           sha256sum "$APK"
           ls -lh "$APK"
@@ -96,7 +96,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: DouyinAudienceCounter-v0.3.1-debug
+          name: DouyinAudienceCounter-v0.3.2-debug
           path: AudienceCounterStandalone/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 7
