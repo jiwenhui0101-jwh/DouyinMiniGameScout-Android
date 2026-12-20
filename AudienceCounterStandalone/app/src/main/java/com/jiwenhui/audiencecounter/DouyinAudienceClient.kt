@@ -83,7 +83,13 @@ class DouyinAudienceClient(
                     signer.sign(md5) { result ->
                         if (stopped) return@sign
                         result.fold(
-                            onSuccess = { signature -> connect(room, params, signature) },
+                            onSuccess = { signature ->
+                                try {
+                                    connect(room, params, signature)
+                                } catch (error: Exception) {
+                                    fail("WebSocket 连接准备失败：${error.message ?: "未知错误"}")
+                                }
+                            },
                             onFailure = { error -> fail("本机签名失败：${error.message ?: "未知错误"}") }
                         )
                     }
@@ -339,16 +345,15 @@ class DouyinAudienceClient(
 
     private fun connect(room: RoomContext, params: Map<String, String>, signature: String) {
         if (stopped) return
-        val base = HttpUrl.Builder()
-            .scheme("wss")
-            .host("webcast100-ws-web-lq.douyin.com")
-            .addPathSegments("webcast/im/push/v2/")
-            .build()
-        val urlBuilder = base.newBuilder()
-        params.forEach { (key, value) -> urlBuilder.addQueryParameter(key, value) }
-        val url = urlBuilder.addQueryParameter("signature", signature).build()
+        // OkHttp HttpUrl only accepts http/https as canonical URL schemes.
+        // newWebSocket performs the TLS WebSocket upgrade over this HTTPS URL.
+        val url = WebcastSocketUrl.build(
+            host = "webcast100-ws-web-lq.douyin.com",
+            params = params,
+            signature = signature
+        )
 
-        listener.onStatus("已生成连接签名，正在连接直播数据…")
+        listener.onStatus("签名已生成，正在发起安全 WebSocket 握手…")
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", USER_AGENT)
