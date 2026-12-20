@@ -10,6 +10,8 @@ import android.os.Build
 import android.provider.Settings
 import android.graphics.Color
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -26,11 +28,20 @@ class MainActivity : Activity() {
     private lateinit var roomInfo: TextView
     private lateinit var count: TextView
     private lateinit var details: TextView
+    private lateinit var freshness: TextView
     private lateinit var signer: SignWebView
     private lateinit var client: DouyinAudienceClient
     private lateinit var overlayButton: Button
     private var floatingIsland: FloatingIsland? = null
     private var lastCountText = "—"
+    private var lastCountAtMs = 0L
+    private val freshnessHandler = Handler(Looper.getMainLooper())
+    private val freshnessTicker = object : Runnable {
+        override fun run() {
+            refreshCountFreshness()
+            freshnessHandler.postDelayed(this, 1_000L)
+        }
+    }
     private var pendingOverlayPermission = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -100,6 +111,9 @@ class MainActivity : Activity() {
             setPadding(0, dp(8), 0, dp(2))
         }
         countCard.addView(count)
+        freshness = text("尚未收到在线人数消息", 12f, Color.rgb(180, 95, 45), false)
+        freshness.setPadding(0, dp(4), 0, dp(8))
+        countCard.addView(freshness)
         countCard.addView(text("来源：仅使用 WebcastRoomUserSeqMessage，不以热度字段冒充人数", 11f,
             Color.rgb(130, 140, 153), false))
         val cardParams = matchWidthWrap().apply {
@@ -127,6 +141,20 @@ class MainActivity : Activity() {
             }
         }
         content.addView(copyButton, matchWidthWrap())
+
+        val exportLogButton = Button(this).apply {
+            text = "导出运行诊断日志"
+            setOnClickListener {
+                RuntimeDiagnostics.log(this@MainActivity, "diagnostic_export_requested")
+                val share = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "抖音在线人数插件运行诊断")
+                    putExtra(Intent.EXTRA_TEXT, RuntimeDiagnostics.export(this@MainActivity))
+                }
+                startActivity(Intent.createChooser(share, "分享运行诊断日志"))
+            }
+        }
+        content.addView(exportLogButton, matchWidthWrap())
 
         val overlayButtons = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -170,36 +198,51 @@ class MainActivity : Activity() {
         }
         root.addView(signer, LinearLayout.LayoutParams(dp(1), dp(1)))
         setContentView(root)
+        RuntimeDiagnostics.log(this, "app_started version=0.3.0-live-diagnostics")
+        refreshCountFreshness()
+        freshnessHandler.post(freshnessTicker)
 
         client = DouyinAudienceClient(signer, object : DouyinAudienceClient.Listener {
             override fun onStatus(message: String) {
+                RuntimeDiagnostics.log(this@MainActivity, "status=$message")
                 status.text = "状态：$message"
             }
 
             override fun onRoom(title: String, liveId: String, roomId: String) {
+                RuntimeDiagnostics.log(this@MainActivity, "room_identified web_rid=$liveId room_id=$roomId")
                 roomInfo.text = "直播间：$title\nweb_rid：$liveId\nroom_id：$roomId"
             }
 
             override fun onCount(countText: String, method: String, detailsText: String) {
                 lastCountText = countText
+                lastCountAtMs = System.currentTimeMillis()
+                RuntimeDiagnostics.log(this@MainActivity, "audience_update count=$countText method=$method fields=$detailsText")
                 floatingIsland?.updateCount(countText)
+                floatingIsland?.setStale(false)
                 count.text = countText
                 details.text = "消息类型：$method\n$detailsText\n\n人数来自 UserSeq.total（缺失时回退 totalUser）；尚未与 DouX 的 right_real_count 完成同房间实测对照。"
-                status.text = "状态：正在接收直播统计消息"
+                status.text = "状态：已收到在线人数消息"
+                refreshCountFreshness()
             }
 
             override fun onError(message: String) {
+                RuntimeDiagnostics.log(this@MainActivity, "error=$message")
                 status.text = "状态：$message"
             }
         })
 
         startButton.setOnClickListener {
             count.text = "—"
+            lastCountText = "—"
+            lastCountAtMs = 0L
             details.text = "正在建立数据链路…"
+            refreshCountFreshness()
+            RuntimeDiagnostics.log(this, "connect_requested input_length=${input.text.length}")
             client.start(input.text.toString())
         }
         stopButton.setOnClickListener {
             client.stop()
+            RuntimeDiagnostics.log(this, "user_stopped_connection")
             status.text = "状态：已停止"
         }
     }
@@ -214,8 +257,25 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun refreshCountFreshness() {
+        val ageMs = if (lastCountAtMs > 0L) {
+            (System.currentTimeMillis() - lastCountAtMs).coerceAtLeast(0L)
+        } else {
+            Long.MAX_VALUE
+        }
+        val stale = ageMs > 30_000L
+        freshness.text = when {
+            lastCountAtMs == 0L -> "尚未收到在线人数消息"
+            stale -> "数据可能已过期 · ${ageMs / 1_000L} 秒未更新"
+            else -> "最近更新：${ageMs / 1_000L} 秒前"
+        }
+        freshness.setTextColor(if (stale) Color.rgb(190, 75, 55) else Color.rgb(75, 125, 95))
+        floatingIsland?.setStale(stale)
+    }
+
     private fun showFloatingIsland() {
         val island = floatingIsland ?: FloatingIsland(this).also { floatingIsland = it }
+        island.setStale(lastCountAtMs == 0L || System.currentTimeMillis() - lastCountAtMs > 30_000L)
         if (island.show(lastCountText)) {
             overlayButton.text = "灵动岛已开启（可拖动）"
             status.text = "状态：灵动岛已显示，可拖动调整位置"
@@ -225,6 +285,8 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        freshnessHandler.removeCallbacks(freshnessTicker)
+        RuntimeDiagnostics.log(this, "app_destroyed")
         floatingIsland?.hide()
         floatingIsland = null
         if (::client.isInitialized) client.destroy()
