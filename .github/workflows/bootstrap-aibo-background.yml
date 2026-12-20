@@ -22,7 +22,7 @@ jobs:
 
       - name: Download and verify original image
         env:
-          AIBO_DOWNLOAD_URL: "https://uceec2cc2b6fb49c8ed79a606415.dl.dropboxusercontent.com/cd/0/get/DOJjENB__4h96QaXPd2nLFz9TPMWDObGRDUu9e3CuMj-IlK7cPtL3p05bqKQhdhYxuAbP9W3n2mfkMfWIw8znwDOswpv9fDVTmcUIqf23CFB-AaDJXoJMdrL6lEUiV1ds3wwfGdnJz9qJ6Lbu3SNnl8bB6C73CC_kBo2O0F2V_mijg/file?c_luid=f4076659"
+          AIBO_DOWNLOAD_URL: "https://uca4b8e71dd2d3bf039f3339096c.dl.dropboxusercontent.com/cd/0/get/DOKkL4rzKESpfUjOMakkxk0e_1AUfW46HP0ZdY7WjLHJl6OUvK2CIR00GIawLR1y6P3lZVt3gNTsuZndEwmonkmq-IZd0N0F5xMxzLOL-wY5VPuBtTDiLSu-zJwJq278oTV2dxkIZOp-2TAuJWL8O8cklUJtreRfXbC7Kj1nbcbs9w/file?c_luid=f4076659"
         shell: bash
         run: |
           set -euo pipefail
@@ -83,23 +83,6 @@ jobs:
               raise SystemExit("new background asset not referenced")
           main.write_text(s)
 
-          gradle = Path("AudienceCounterStandalone/app/build.gradle.kts")
-          g = gradle.read_text()
-          g = g.replace("versionCode = 9", "versionCode = 10")
-          g = g.replace('versionName = "0.5.1-fit-blur-background"', 'versionName = "0.5.2-aibo-original-background"')
-          if "versionCode = 10" not in g or "0.5.2-aibo-original-background" not in g:
-              raise SystemExit("Gradle version update failed")
-          gradle.write_text(g)
-
-          build = Path(".github/workflows/build-audience-counter.yml")
-          w = build.read_text()
-          w = w.replace("versionCode='9' versionName='0.5.1-fit-blur-background'",
-                        "versionCode='10' versionName='0.5.2-aibo-original-background'")
-          w = w.replace("DouyinAudienceCounter-v0.5.1-debug",
-                        "DouyinAudienceCounter-v0.5.2-debug")
-          if "versionCode='10' versionName='0.5.2-aibo-original-background'" not in w:
-              raise SystemExit("workflow APK verification version not updated")
-          build.write_text(w)
           PY
 
       - name: Commit image and v0.5.2 source changes
@@ -108,6 +91,6 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -- "AudienceCounterStandalone/app/src/main/assets/爱播.webp" "AudienceCounterStandalone/app/src/main/java/com/jiwenhui/audiencecounter/MainActivity.kt" "AudienceCounterStandalone/app/build.gradle.kts" ".github/workflows/build-audience-counter.yml"
-          git commit -m "Use original Aibo background image in v0.5.2"
+          git add -- "AudienceCounterStandalone/app/src/main/assets/爱播.webp" "AudienceCounterStandalone/app/src/main/java/com/jiwenhui/audiencecounter/MainActivity.kt"
+          git commit -m "Store Aibo original image and remove blurred background"
           git push origin HEAD:ci/audience-counter-public-build
