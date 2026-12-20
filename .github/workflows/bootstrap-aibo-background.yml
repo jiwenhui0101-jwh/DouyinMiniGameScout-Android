@@ -1,0 +1,116 @@
+name: Import Aibo original background into repository
+on:
+  push:
+    branches:
+      - ci/audience-counter-public-build
+    paths:
+      - .github/workflows/bootstrap-aibo-background.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  import-original-image:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout build branch
+        uses: actions/checkout@v4
+        with:
+          ref: ci/audience-counter-public-build
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download and verify original image
+        env:
+          AIBO_DOWNLOAD_URL: "https://uc849535fff4e9424655f8bb21be.dl.dropboxusercontent.com/cd/0/get/DOJVE4RX9MmIAlLu8hUbRUfTgEBfhd-mB8VR_pEAg71TrEY_QOhfZaZ7AvJ0XmLO5CCbUVAieO24qLGxPZgjoOFZ2fbDvSoIYiJ7o85_KSVaZIh71Qeg3zyQyq6-t5WQrn5eGN3TZy0WIurEUzzSI-ovnnc1TmbRRa87mh7WktDRIQ/file?c_luid=f4076659"
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p AudienceCounterStandalone/app/src/main/assets
+          curl --fail --location "${AIBO_DOWNLOAD_URL}" -o "AudienceCounterStandalone/app/src/main/assets/爱播.webp"
+          echo "Downloaded image SHA256:"
+          sha256sum "AudienceCounterStandalone/app/src/main/assets/爱播.webp"
+          echo "25ea06edcdb806859aa9d686eae0f44b5a17b643bf5aa1b61893df782cd47757  AudienceCounterStandalone/app/src/main/assets/爱播.webp" | sha256sum --check
+          python3 -m pip install --quiet Pillow
+          python3 - <<'PY'
+          from PIL import Image
+          p = "AudienceCounterStandalone/app/src/main/assets/爱播.webp"
+          im = Image.open(p)
+          assert im.format == "WEBP", (im.format, im.size)
+          assert im.size == (698, 1536), im.size
+          print(f"Verified original image: {im.format} {im.width}x{im.height}")
+          PY
+
+      - name: Replace blurred background with the single original image
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          main = Path("AudienceCounterStandalone/app/src/main/java/com/jiwenhui/audiencecounter/MainActivity.kt")
+          s = main.read_text()
+          start = s.find("        val root = FrameLayout(this)\\n")
+          if start < 0:
+              raise SystemExit("root/background block not found")
+          end = s.find("\\n        val shade = View(this).apply {", start)
+          if end < 0:
+              raise SystemExit("shade marker not found after background block")
+          replacement = """        val root = FrameLayout(this)
+          val backgroundBitmap = try {
+              assets.open("爱播.webp").use { stream ->
+                  BitmapFactory.decodeStream(stream)
+              }
+          } catch (_: Exception) { null }
+
+          // One original background only: no blur, no enlarged duplicate, no image filter.
+          val backgroundImage = ImageView(this).apply {
+              scaleType = ImageView.ScaleType.CENTER_CROP
+              contentDescription = null
+              if (backgroundBitmap != null) setImageBitmap(backgroundBitmap)
+              else setBackgroundColor(Color.rgb(8, 13, 23))
+          }
+          root.addView(backgroundImage, FrameLayout.LayoutParams(
+              ViewGroup.LayoutParams.MATCH_PARENT,
+              ViewGroup.LayoutParams.MATCH_PARENT
+          ))
+          """
+          s = s[:start] + replacement + s[end:]
+          s = s.replace("import android.graphics.RenderEffect\\n", "")
+          s = s.replace("import android.graphics.Shader\\n", "")
+          if "RenderEffect" in s or "Shader.TileMode" in s:
+              raise SystemExit("blur implementation still remains")
+          if 'assets.open("爱播.webp")' not in s:
+              raise SystemExit("new background asset not referenced")
+          main.write_text(s)
+
+          gradle = Path("AudienceCounterStandalone/app/build.gradle.kts")
+          g = gradle.read_text()
+          g = g.replace("versionCode = 9", "versionCode = 10")
+          g = g.replace('versionName = "0.5.1-fit-blur-background"', 'versionName = "0.5.2-aibo-original-background"')
+          if "versionCode = 10" not in g or "0.5.2-aibo-original-background" not in g:
+              raise SystemExit("Gradle version update failed")
+          gradle.write_text(g)
+
+          build = Path(".github/workflows/build-audience-counter.yml")
+          w = build.read_text()
+          w = w.replace("versionCode='9' versionName='0.5.1-fit-blur-background'",
+                        "versionCode='10' versionName='0.5.2-aibo-original-background'")
+          w = w.replace("DouyinAudienceCounter-v0.5.1-debug",
+                        "DouyinAudienceCounter-v0.5.2-debug")
+          if "versionCode='10' versionName='0.5.2-aibo-original-background'" not in w:
+              raise SystemExit("workflow APK verification version not updated")
+          build.write_text(w)
+          PY
+
+      - name: Commit image and v0.5.2 source changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "AudienceCounterStandalone/app/src/main/assets/爱播.webp" \\
+                  "AudienceCounterStandalone/app/src/main/java/com/jiwenhui/audiencecounter/MainActivity.kt" \\
+                  "AudienceCounterStandalone/app/build.gradle.kts" \\
+                  ".github/workflows/build-audience-counter.yml"
+          git commit -m "Use original Aibo background image in v0.5.2"
+          git push origin HEAD:ci/audience-counter-public-build
