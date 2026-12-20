@@ -42,8 +42,8 @@ object RuntimeDiagnostics {
 
     private fun redact(value: String): String {
         return value
-            .replace(Regex("(?i)(ttwid|mstoken|signature|cookie)=([^&;\\s]+)"), "\\$1=<redacted>")
-            .replace(Regex("(?i)(authorization)[:=]\\s*[^\\s,]+"), "\\$1=<redacted>")
+            .replace(Regex("(?i)(ttwid|mstoken|signature|cookie)=([^&;\\s]+)"), "\$1=<redacted>")
+            .replace(Regex("(?i)(authorization)[:=]\\s*[^\\s,]+"), "\$1=<redacted>")
             .take(2_000)
     }
 }
