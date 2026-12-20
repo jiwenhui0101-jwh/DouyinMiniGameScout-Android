@@ -30,6 +30,14 @@ class FloatingCounterService : Service() {
     private var island: LinearLayout? = null
     private var countView: TextView? = null
     private var labelView: TextView? = null
+    private var dotView: TextView? = null
+    private var lastUpdateAt = 0L
+    private val freshnessTask = object : Runnable {
+        override fun run() {
+            render()
+            main.postDelayed(this, 1_000L)
+        }
+    }
     private var title = "抖音直播"
     private var count = "—"
     private var expanded = false
@@ -42,7 +50,10 @@ class FloatingCounterService : Service() {
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         createNotificationChannel()
         startAsForeground()
-        if (Settings.canDrawOverlays(this)) attachIsland() else stopSelf()
+        if (Settings.canDrawOverlays(this)) {
+            attachIsland()
+            main.post(freshnessTask)
+        } else stopSelf()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -116,13 +127,13 @@ class FloatingCounterService : Service() {
             elevation = dp(9).toFloat()
         }
 
-        val dot = TextView(this).apply {
+        dotView = TextView(this).apply {
             text = "●"
             textSize = 9f
-            setTextColor(Color.rgb(51, 220, 143))
+            setTextColor(Color.rgb(145, 158, 174))
             setPadding(0, 0, dp(6), 0)
         }
-        root.addView(dot)
+        root.addView(dotView)
 
         labelView = TextView(this).apply {
             text = "LIVE"
@@ -219,13 +230,16 @@ class FloatingCounterService : Service() {
     fun updateData(newCount: String, newTitle: String) {
         count = newCount
         title = newTitle
+        lastUpdateAt = System.currentTimeMillis()
         render()
     }
 
     private fun render() {
         main.post {
             countView?.text = count
-            labelView?.text = if (expanded) title.take(10) else "LIVE"
+            val fresh = count != "—" && System.currentTimeMillis() - lastUpdateAt <= 15_000L
+            labelView?.text = if (expanded) title.take(10) else if (count == "—") "WAIT" else if (fresh) "LIVE" else "STALE"
+            dotView?.setTextColor(if (fresh) Color.rgb(51, 220, 143) else Color.rgb(145, 158, 174))
             island?.alpha = 1f
         }
     }
@@ -234,6 +248,7 @@ class FloatingCounterService : Service() {
         if (attached) {
             try { island?.let { windowManager.removeView(it) } } catch (_: Exception) { }
         }
+        main.removeCallbacks(freshnessTask)
         attached = false
         island = null
         instance = null
