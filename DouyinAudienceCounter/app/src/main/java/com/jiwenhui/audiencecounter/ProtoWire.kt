@@ -12,7 +12,8 @@ data class AudienceSample(
     val totalUserText: String?,
     val totalText: String?,
     val displayText: String?,
-    val rawSummary: String
+    val rawSummary: String,
+    val displayType: Long? = null
 )
 
 data class DecodedPush(
@@ -82,11 +83,13 @@ object ProtoWire {
                 val total = fields.firstVarint(9)
                 val displayText = listOf(2, 3, 4).mapNotNull { fields.firstString(it) }.joinToString(" / ")
                     .ifBlank { null }
+                val displayType = fields.firstVarint(10)
                 if (displayValue == null && total == null && displayText == null) null
                 else AudienceSample(
                     method, total, null, displayValue,
                     null, null, displayText,
-                    "displayValue=$displayValue; total=$total; displayText=$displayText"
+                    "displayValue=$displayValue; total=$total; displayType=$displayType; displayText=$displayText",
+                    displayType
                 )
             }
             else -> null
