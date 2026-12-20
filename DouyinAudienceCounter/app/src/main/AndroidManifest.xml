@@ -8,7 +8,7 @@
 
     <application
         android:allowBackup="false"
-        android:label="抖音在线人数测试"
+        android:label="抖音在线人数"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:usesCleartextTraffic="false">
