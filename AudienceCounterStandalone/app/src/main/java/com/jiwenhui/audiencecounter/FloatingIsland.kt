@@ -32,6 +32,7 @@ class FloatingIsland(private val context: Context) {
     private var countView: TextView? = null
     private var dotView: TextView? = null
     private var latestCount = "—"
+    private var staleState = true
 
     fun show(count: String): Boolean {
         latestCount = count
@@ -54,7 +55,7 @@ class FloatingIsland(private val context: Context) {
         val dot = TextView(context).apply {
             text = "●"
             textSize = 10f
-            setTextColor(Color.rgb(56, 220, 150))
+            setTextColor(if (staleState) Color.rgb(255, 174, 72) else Color.rgb(56, 220, 150))
             setPadding(0, 0, dp(7), 0)
         }
         val label = TextView(context).apply {
@@ -93,6 +94,7 @@ class FloatingIsland(private val context: Context) {
     }
 
     fun setStale(stale: Boolean) {
+        staleState = stale
         dotView?.setTextColor(
             if (stale) Color.rgb(255, 174, 72) else Color.rgb(56, 220, 150)
         )
