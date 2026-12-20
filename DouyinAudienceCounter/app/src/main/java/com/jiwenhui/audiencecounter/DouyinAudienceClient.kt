@@ -200,7 +200,8 @@ class DouyinAudienceClient(
                     "; final=" + responseUrl + "; location=" + (location ?: "(none)") +
                     "; type=" + contentType + "; body_chars=" + body.length +
                     "; has_web_rid=" + body.contains("web_rid", true) +
-                    "; has_live_url=" + body.contains("live.douyin.com", true)
+                    "; has_live_url=" + body.contains("live.douyin.com", true) +
+                    "; clues=" + bodyClues(body)
             )
 
             LiveShareParser.extractLiveId(lastAddress)?.let {
@@ -249,6 +250,21 @@ class DouyinAudienceClient(
         throw IllegalArgumentException(
             "短链接已访问，但抖音没有返回可识别的 live.douyin.com 房间号。最后跳转地址：$lastAddress。请确认分享链接仍有效。"
         )
+    }
+
+    private fun bodyClues(body: String): String {
+        val markers = listOf("location", "web_rid", "live.douyin.com", "redirect", "error_code", "status_code", "room_id")
+        val snippets = ArrayList<String>()
+        for (marker in markers) {
+            val index = body.indexOf(marker, ignoreCase = true)
+            if (index >= 0) {
+                val start = (index - 80).coerceAtLeast(0)
+                val end = (index + marker.length + 140).coerceAtMost(body.length)
+                snippets += body.substring(start, end).replace(Regex("""\s+"""), " ")
+            }
+            if (snippets.size >= 5) break
+        }
+        return if (snippets.isEmpty()) "(no known markers)" else snippets.joinToString(" || ").take(700)
     }
 
     private fun resolveRoom(liveId: String): RoomContext {
