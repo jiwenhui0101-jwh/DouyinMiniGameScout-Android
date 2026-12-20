@@ -5,7 +5,8 @@
 
     <application
         android:allowBackup="false"
-        android:label="抖音在线人数测试"
+        android:icon="@drawable/app_icon"
+        android:label="抖音直播真实人数显示"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:usesCleartextTraffic="false">

@@ -12,7 +12,7 @@ import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
 
-/** Draggable, always-on-top audience pill. Requires explicit Android overlay permission. */
+/** Draggable live audience pill. The app asks for overlay permission before connecting. */
 class FloatingIsland(private val context: Context) {
     private val windowManager =
         context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -20,7 +20,8 @@ class FloatingIsland(private val context: Context) {
         WindowManager.LayoutParams.WRAP_CONTENT,
         WindowManager.LayoutParams.WRAP_CONTENT,
         WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
         PixelFormat.TRANSLUCENT
     ).apply {
         gravity = Gravity.TOP or Gravity.START
@@ -41,41 +42,63 @@ class FloatingIsland(private val context: Context) {
             updateCount(count)
             return true
         }
+
         val container = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(15), dp(9), dp(17), dp(9))
+            setPadding(dp(15), dp(10), dp(17), dp(10))
             background = GradientDrawable().apply {
-                setColor(Color.argb(242, 15, 22, 34))
-                cornerRadius = dp(28).toFloat()
-                setStroke(dp(1), Color.argb(150, 107, 181, 255))
+                setColor(Color.argb(246, 8, 16, 29))
+                cornerRadius = dp(30).toFloat()
+                setStroke(dp(1), Color.argb(190, 255, 185, 112))
             }
-            elevation = dp(8).toFloat()
+            elevation = dp(10).toFloat()
+        }
+
+        val live = TextView(context).apply {
+            text = "LIVE"
+            textSize = 10f
+            setTextColor(Color.rgb(255, 196, 136))
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(0, 0, dp(10), 0)
+            includeFontPadding = false
         }
         val dot = TextView(context).apply {
             text = "●"
-            textSize = 10f
-            setTextColor(if (staleState) Color.rgb(255, 174, 72) else Color.rgb(56, 220, 150))
+            textSize = 9f
+            setTextColor(if (staleState) Color.rgb(255, 177, 82) else Color.rgb(58, 225, 157))
             setPadding(0, 0, dp(7), 0)
+            includeFontPadding = false
         }
         val label = TextView(context).apply {
-            text = "在线"
-            textSize = 12f
-            setTextColor(Color.rgb(200, 213, 230))
+            text = "在线人数"
+            textSize = 11f
+            setTextColor(Color.rgb(198, 211, 229))
             setPadding(0, 0, dp(9), 0)
+            includeFontPadding = false
+        }
+        val divider = View(context).apply {
+            setBackgroundColor(Color.argb(90, 255, 255, 255))
         }
         val number = TextView(context).apply {
             text = latestCount
-            textSize = 18f
+            textSize = 19f
             setTextColor(Color.WHITE)
             setTypeface(typeface, android.graphics.Typeface.BOLD)
+            includeFontPadding = false
         }
+
         countView = number
         dotView = dot
+        container.addView(live)
         container.addView(dot)
         container.addView(label)
+        container.addView(divider, LinearLayout.LayoutParams(dp(1), dp(20)).apply {
+            marginEnd = dp(10)
+        })
         container.addView(number)
         installDrag(container)
+
         return try {
             windowManager.addView(container, params)
             root = container
@@ -96,7 +119,7 @@ class FloatingIsland(private val context: Context) {
     fun setStale(stale: Boolean) {
         staleState = stale
         dotView?.setTextColor(
-            if (stale) Color.rgb(255, 174, 72) else Color.rgb(56, 220, 150)
+            if (stale) Color.rgb(255, 177, 82) else Color.rgb(58, 225, 157)
         )
     }
 
@@ -105,7 +128,7 @@ class FloatingIsland(private val context: Context) {
         try {
             windowManager.removeView(view)
         } catch (_: Exception) {
-            // System may already have removed the overlay.
+            // The system may already have removed the overlay.
         } finally {
             root = null
             countView = null
@@ -131,7 +154,9 @@ class FloatingIsland(private val context: Context) {
                 MotionEvent.ACTION_MOVE -> {
                     params.x = startX + (event.rawX - downX).toInt()
                     params.y = startY + (event.rawY - downY).toInt()
-                    try { windowManager.updateViewLayout(view, params) } catch (_: Exception) { }
+                    try {
+                        windowManager.updateViewLayout(view, params)
+                    } catch (_: Exception) { }
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> true

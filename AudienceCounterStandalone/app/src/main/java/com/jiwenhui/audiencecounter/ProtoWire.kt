@@ -94,10 +94,10 @@ object ProtoWire {
     }
 
     private fun List<Field>.firstVarint(number: Int): Long? =
-        firstOrNull { it.number == number && it.wireType == 0 }?.varint
+        lastOrNull { it.number == number && it.wireType == 0 }?.varint
 
     private fun List<Field>.firstString(number: Int): String? =
-        firstOrNull { it.number == number && it.wireType == 2 }?.bytes?.toString(Charsets.UTF_8)
+        lastOrNull { it.number == number && it.wireType == 2 }?.bytes?.toString(Charsets.UTF_8)
 
     fun parseFields(data: ByteArray): List<Field> {
         val result = ArrayList<Field>()

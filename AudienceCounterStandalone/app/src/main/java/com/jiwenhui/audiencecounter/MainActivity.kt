@@ -1,295 +1,429 @@
 package com.jiwenhui.audiencecounter
 
 import android.app.Activity
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
-import android.provider.Settings
-import android.graphics.Color
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
+import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 
 class MainActivity : Activity() {
     private lateinit var input: EditText
-    private lateinit var status: TextView
-    private lateinit var roomInfo: TextView
-    private lateinit var count: TextView
-    private lateinit var details: TextView
-    private lateinit var freshness: TextView
+    private lateinit var statusLabel: TextView
+    private lateinit var statusDot: View
+    private lateinit var statusPill: LinearLayout
     private lateinit var signer: SignWebView
     private lateinit var client: DouyinAudienceClient
-    private lateinit var overlayButton: Button
     private var floatingIsland: FloatingIsland? = null
-    private var lastCountText = "—"
-    private var lastCountAtMs = 0L
-    private val freshnessHandler = Handler(Looper.getMainLooper())
-    private val freshnessTicker = object : Runnable {
-        override fun run() {
-            refreshCountFreshness()
-            freshnessHandler.postDelayed(this, 1_000L)
-        }
-    }
-    private var pendingOverlayPermission = false
+    private var latestCount = "—"
+    private var pendingConnectAfterPermission = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = Color.rgb(16, 22, 32)
-        window.navigationBarColor = Color.rgb(16, 22, 32)
+        window.statusBarColor = Color.rgb(8, 13, 23)
+        window.navigationBarColor = Color.rgb(8, 13, 23)
 
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.rgb(246, 248, 251))
-            setPadding(dp(20), dp(18), dp(20), dp(12))
+        val root = FrameLayout(this)
+        val background = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            contentDescription = null
+            try {
+                assets.open("main_background.jpg").use { stream ->
+                    setImageBitmap(BitmapFactory.decodeStream(stream))
+                }
+            } catch (_: Exception) {
+                setBackgroundColor(Color.rgb(8, 13, 23))
+            }
         }
+        root.addView(background, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        ))
 
-        val scroll = ScrollView(this)
-        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        scroll.addView(content, FrameLayout.LayoutParams(
+        val shade = View(this).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(
+                    Color.argb(50, 4, 8, 16),
+                    Color.argb(150, 4, 9, 18),
+                    Color.argb(225, 4, 9, 18)
+                )
+            )
+        }
+        root.addView(shade, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            clipToPadding = false
+            setPadding(0, 0, 0, dp(12))
+            overScrollMode = View.OVER_SCROLL_NEVER
+        }
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(24), dp(22), dp(28))
+        }
+        scroll.addView(page, ScrollView.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
         ))
-        root.addView(scroll, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+        root.addView(scroll, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
         ))
 
-        content.addView(text("抖音在线人数测试", 25f, Color.rgb(24, 34, 48), true))
-        content.addView(text(
-            "粘贴直播间分享文案、直播链接或数字 ID。无需 Root，也不需要修改抖音。",
-            14f, Color.rgb(94, 105, 120), false
-        ).apply { setPadding(0, dp(8), 0, dp(16)) })
+        val topLine = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        topLine.addView(tag("LIVE AUDIENCE"), wrapParams())
+        val topSpacer = View(this)
+        topLine.addView(topSpacer, LinearLayout.LayoutParams(0, 1, 1f))
+        topLine.addView(tag("NO ROOT"), wrapParams())
+        page.addView(topLine)
+
+        page.addView(makeText(
+            "抖音直播真实人数显示",
+            28f,
+            Color.WHITE,
+            true
+        ).apply {
+            setPadding(0, dp(20), 0, dp(6))
+            letterSpacing = 0.01f
+        })
+        page.addView(makeText(
+            "LIVE ROOM · REAL-TIME AUDIENCE",
+            11f,
+            Color.rgb(255, 204, 143),
+            true
+        ).apply {
+            letterSpacing = 0.12f
+            setPadding(0, 0, 0, dp(18))
+        })
+
+        statusPill = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(13), dp(8), dp(15), dp(8))
+            background = rounded(Color.argb(190, 9, 18, 31), Color.argb(85, 255, 255, 255), dp(30))
+        }
+        statusDot = View(this).apply {
+            background = rounded(Color.rgb(255, 190, 105), null, dp(99))
+        }
+        statusPill.addView(statusDot, LinearLayout.LayoutParams(dp(8), dp(8)).apply {
+            marginEnd = dp(9)
+        })
+        statusLabel = makeText("等待获取", 12f, Color.rgb(235, 241, 249), true)
+        statusPill.addView(statusLabel, wrapParams())
+        page.addView(statusPill, wrapParams().apply { bottomMargin = dp(18) })
+
+        val tutorial = makeCard()
+        tutorial.addView(makeText("使用教程", 17f, Color.WHITE, true))
+        tutorial.addView(makeText(
+            "三步开始获取直播间真实在线人数",
+            12f,
+            Color.rgb(183, 198, 217),
+            false
+        ).apply { setPadding(0, dp(4), 0, dp(14)) })
+        addStep(tutorial, "01", "打开抖音直播间", "点击分享，复制完整的直播间分享文案。")
+        addStep(tutorial, "02", "粘贴分享内容", "返回本软件，把刚才复制的文案粘贴到下方输入框。")
+        addStep(tutorial, "03", "连接并获取人数", "成功收到人数后，可拖动灵动岛查看实时变化。")
+        page.addView(tutorial, matchParams().apply { bottomMargin = dp(14) })
+
+        val linkCard = makeCard()
+        linkCard.addView(makeText("直播间分享链接", 16f, Color.WHITE, true))
+        linkCard.addView(makeText(
+            "支持抖音完整分享文案、直播链接或数字直播间 ID",
+            11f,
+            Color.rgb(183, 198, 217),
+            false
+        ).apply { setPadding(0, dp(5), 0, dp(12)) })
 
         input = EditText(this).apply {
-            hint = "复制抖音直播间分享内容，粘贴到这里"
+            hint = "在这里粘贴抖音直播间分享文案…"
             textSize = 14f
             minLines = 3
             maxLines = 5
             gravity = Gravity.TOP or Gravity.START
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-            setBackgroundColor(Color.WHITE)
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.rgb(150, 165, 186))
+            setPadding(dp(14), dp(13), dp(14), dp(13))
+            background = rounded(
+                Color.argb(145, 7, 15, 27),
+                Color.argb(100, 180, 201, 229),
+                dp(15)
+            )
         }
-        content.addView(input, matchWidthWrap())
+        linkCard.addView(input, matchParams())
+        page.addView(linkCard, matchParams().apply { bottomMargin = dp(14) })
 
-        val buttons = LinearLayout(this).apply {
+        val actions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(12), 0, dp(18))
+            gravity = Gravity.CENTER_VERTICAL
         }
-        val startButton = Button(this).apply { text = "连接并获取人数" }
-        val stopButton = Button(this).apply { text = "停止" }
-        buttons.addView(startButton, LinearLayout.LayoutParams(0, dp(50), 1f).apply {
-            marginEnd = dp(8)
+        val startButton = actionButton(
+            "连接并获取人数",
+            Color.rgb(255, 184, 106),
+            Color.rgb(38, 27, 22),
+            null
+        )
+        val stopButton = actionButton(
+            "停止",
+            Color.argb(205, 8, 17, 30),
+            Color.WHITE,
+            Color.argb(130, 255, 255, 255)
+        )
+        actions.addView(startButton, LinearLayout.LayoutParams(0, dp(54), 1.2f).apply {
+            marginEnd = dp(10)
         })
-        buttons.addView(stopButton, LinearLayout.LayoutParams(0, dp(50), 1f))
-        content.addView(buttons)
+        actions.addView(stopButton, LinearLayout.LayoutParams(0, dp(54), 0.8f))
+        page.addView(actions, matchParams().apply { bottomMargin = dp(20) })
 
-        status = text("状态：等待输入直播间", 14f, Color.rgb(45, 57, 72), false)
-        status.setPadding(0, 0, 0, dp(12))
-        content.addView(status)
-
-        roomInfo = text("尚未识别直播间", 14f, Color.rgb(77, 88, 103), false)
-        content.addView(roomInfo)
-
-        val countCard = LinearLayout(this).apply {
+        val signature = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(16), dp(18), dp(16))
-            setBackgroundColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+            background = rounded(
+                Color.argb(145, 7, 14, 25),
+                Color.argb(75, 255, 255, 255),
+                dp(18)
+            )
         }
-        countCard.addView(text("直播间在线人数（UserSeq total 优先）", 13f, Color.rgb(104, 115, 129), false))
-        count = text("—", 52f, Color.rgb(28, 104, 190), true).apply {
-            setPadding(0, dp(8), 0, dp(2))
-        }
-        countCard.addView(count)
-        freshness = text("尚未收到在线人数消息", 12f, Color.rgb(180, 95, 45), false)
-        freshness.setPadding(0, dp(4), 0, dp(8))
-        countCard.addView(freshness)
-        countCard.addView(text("来源：仅使用 WebcastRoomUserSeqMessage，不以热度字段冒充人数", 11f,
-            Color.rgb(130, 140, 153), false))
-        val cardParams = matchWidthWrap().apply {
-            topMargin = dp(18)
-            bottomMargin = dp(16)
-        }
-        content.addView(countCard, cardParams)
-
-        content.addView(text("原始字段诊断", 16f, Color.rgb(30, 42, 57), true))
-        details = text("连接成功后，这里会显示协议消息类型和字段。", 12f,
-            Color.rgb(91, 102, 117), false).apply {
-            setPadding(0, dp(8), 0, dp(14))
-        }
-        content.addView(details)
-
-        val copyButton = Button(this).apply {
-            text = "复制当前人数"
-            setOnClickListener {
-                val value = count.text.toString()
-                if (value != "—") {
-                    val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    clipboard.setPrimaryClip(ClipData.newPlainText("在线人数", value))
-                    status.text = "状态：人数已复制"
-                }
-            }
-        }
-        content.addView(copyButton, matchWidthWrap())
-
-        val exportLogButton = Button(this).apply {
-            text = "导出运行诊断日志"
-            setOnClickListener {
-                RuntimeDiagnostics.log(this@MainActivity, "diagnostic_export_requested")
-                val share = Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_SUBJECT, "抖音在线人数插件运行诊断")
-                    putExtra(Intent.EXTRA_TEXT, RuntimeDiagnostics.export(this@MainActivity))
-                }
-                startActivity(Intent.createChooser(share, "分享运行诊断日志"))
-            }
-        }
-        content.addView(exportLogButton, matchWidthWrap())
-
-        val overlayButtons = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(10), 0, dp(12))
-        }
-        overlayButton = Button(this).apply {
-            text = "开启可拖动灵动岛"
-            setOnClickListener {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
-                    !Settings.canDrawOverlays(this@MainActivity)) {
-                    pendingOverlayPermission = true
-                    val intent = Intent(
-                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                        Uri.parse("package:$packageName")
-                    )
-                    startActivity(intent)
-                    status.text = "状态：请在系统设置中允许本应用显示在其他应用上层"
-                } else {
-                    showFloatingIsland()
-                }
-            }
-        }
-        val hideOverlayButton = Button(this).apply {
-            text = "收起灵动岛"
-            setOnClickListener {
-                floatingIsland?.hide()
-                floatingIsland = null
-                overlayButton.text = "开启可拖动灵动岛"
-                status.text = "状态：灵动岛已收起"
-            }
-        }
-        overlayButtons.addView(overlayButton, LinearLayout.LayoutParams(0, dp(50), 1f).apply {
-            marginEnd = dp(8)
+        signature.addView(makeText(
+            "本作品由旭旭宝宝超级女粉制作",
+            13f,
+            Color.rgb(245, 235, 225),
+            true
+        ).apply { gravity = Gravity.CENTER })
+        signature.addView(makeText(
+            "抖音 ID  ·  meet2018.01.27",
+            11f,
+            Color.rgb(255, 192, 126),
+            true
+        ).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(7), 0, 0)
+            letterSpacing = 0.04f
         })
-        overlayButtons.addView(hideOverlayButton, LinearLayout.LayoutParams(0, dp(50), 1f))
-        content.addView(overlayButtons)
+        page.addView(signature, matchParams())
 
         signer = SignWebView(this).apply {
             alpha = 0f
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
-        root.addView(signer, LinearLayout.LayoutParams(dp(1), dp(1)))
+        root.addView(signer, FrameLayout.LayoutParams(dp(1), dp(1)))
         setContentView(root)
-        RuntimeDiagnostics.log(this, "app_started version=0.3.1-app-share-reflow")
-        refreshCountFreshness()
-        freshnessHandler.post(freshnessTicker)
+
+        RuntimeDiagnostics.log(this, "app_started version=0.4.0-live-island-redesign")
+        setStatus("等待获取", Color.rgb(255, 190, 105))
 
         client = DouyinAudienceClient(signer, object : DouyinAudienceClient.Listener {
             override fun onStatus(message: String) {
-                RuntimeDiagnostics.log(this@MainActivity, "status=$message")
-                status.text = "状态：$message"
+                RuntimeDiagnostics.log(this@MainActivity, "status=" + message)
             }
 
             override fun onRoom(title: String, liveId: String, roomId: String) {
-                RuntimeDiagnostics.log(this@MainActivity, "room_identified web_rid=$liveId room_id=$roomId")
-                roomInfo.text = if (liveId.isBlank()) {
-                    "直播间：$title\nApp 分享解析 room_id：$roomId"
-                } else {
-                    "直播间：$title\nweb_rid：$liveId\nroom_id：$roomId"
+                RuntimeDiagnostics.log(
+                    this@MainActivity,
+                    "room_identified web_rid=" + liveId + " room_id=" + roomId
+                )
+            }
+
+            override fun onCount(countText: String, method: String, details: String) {
+                latestCount = countText
+                RuntimeDiagnostics.log(
+                    this@MainActivity,
+                    "audience_update count=" + countText + " method=" + method + " fields=" + details
+                )
+                setStatus("已获取", Color.rgb(65, 226, 164))
+                val island = floatingIsland ?: FloatingIsland(this@MainActivity).also {
+                    floatingIsland = it
+                }
+                island.setStale(false)
+                if (!island.show(latestCount)) {
+                    floatingIsland = null
+                    setStatus("未获取", Color.rgb(255, 128, 116))
+                    Toast.makeText(
+                        this@MainActivity,
+                        "灵动岛未能显示，请检查悬浮窗权限。",
+                        Toast.LENGTH_LONG
+                    ).show()
                 }
             }
 
-            override fun onCount(countText: String, method: String, detailsText: String) {
-                lastCountText = countText
-                lastCountAtMs = System.currentTimeMillis()
-                RuntimeDiagnostics.log(this@MainActivity, "audience_update count=$countText method=$method fields=$detailsText")
-                floatingIsland?.updateCount(countText)
-                floatingIsland?.setStale(false)
-                count.text = countText
-                details.text = "消息类型：$method\n$detailsText\n\n人数来自 UserSeq.total（缺失时回退 totalUser）；尚未与 DouX 的 right_real_count 完成同房间实测对照。"
-                status.text = "状态：已收到在线人数消息"
-                refreshCountFreshness()
-            }
-
             override fun onError(message: String) {
-                RuntimeDiagnostics.log(this@MainActivity, "error=$message")
-                status.text = "状态：$message"
+                RuntimeDiagnostics.log(this@MainActivity, "error=" + message)
+                setStatus("未获取", Color.rgb(255, 128, 116))
+                Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
             }
         })
 
         startButton.setOnClickListener {
-            count.text = "—"
-            lastCountText = "—"
-            lastCountAtMs = 0L
-            details.text = "正在建立数据链路…"
-            refreshCountFreshness()
-            RuntimeDiagnostics.log(this, "connect_requested input_length=${input.text.length}")
-            client.start(input.text.toString())
+            requestPermissionOrConnect()
         }
         stopButton.setOnClickListener {
             client.stop()
+            floatingIsland?.hide()
+            floatingIsland = null
+            latestCount = "—"
             RuntimeDiagnostics.log(this, "user_stopped_connection")
-            status.text = "状态：已停止"
+            setStatus("已停止", Color.rgb(255, 158, 135))
         }
+    }
+
+    private fun requestPermissionOrConnect() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
+            pendingConnectAfterPermission = true
+            val permissionIntent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:" + packageName)
+            )
+            startActivity(permissionIntent)
+            Toast.makeText(
+                this,
+                "请允许悬浮窗权限，返回后会自动开始连接。",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        beginConnection()
     }
 
     override fun onResume() {
         super.onResume()
-        if (pendingOverlayPermission) {
-            pendingOverlayPermission = false
+        if (pendingConnectAfterPermission) {
+            pendingConnectAfterPermission = false
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)) {
-                showFloatingIsland()
+                beginConnection()
+            } else {
+                setStatus("未获取", Color.rgb(255, 128, 116))
             }
         }
     }
 
-    private fun refreshCountFreshness() {
-        val ageMs = if (lastCountAtMs > 0L) {
-            (System.currentTimeMillis() - lastCountAtMs).coerceAtLeast(0L)
-        } else {
-            Long.MAX_VALUE
-        }
-        val stale = ageMs > 30_000L
-        freshness.text = when {
-            lastCountAtMs == 0L -> "尚未收到在线人数消息"
-            stale -> "数据可能已过期 · ${ageMs / 1_000L} 秒未更新"
-            else -> "最近更新：${ageMs / 1_000L} 秒前"
-        }
-        freshness.setTextColor(if (stale) Color.rgb(190, 75, 55) else Color.rgb(75, 125, 95))
-        floatingIsland?.setStale(stale)
+    private fun beginConnection() {
+        floatingIsland?.hide()
+        floatingIsland = null
+        latestCount = "—"
+        setStatus("等待获取", Color.rgb(255, 190, 105))
+        RuntimeDiagnostics.log(this, "connect_requested input_length=" + input.text.length)
+        client.start(input.text.toString())
     }
 
-    private fun showFloatingIsland() {
-        val island = floatingIsland ?: FloatingIsland(this).also { floatingIsland = it }
-        island.setStale(lastCountAtMs == 0L || System.currentTimeMillis() - lastCountAtMs > 30_000L)
-        if (island.show(lastCountText)) {
-            overlayButton.text = "灵动岛已开启（可拖动）"
-            status.text = "状态：灵动岛已显示，可拖动调整位置"
-        } else {
-            status.text = "状态：系统未授予悬浮窗权限"
-        }
+    private fun setStatus(value: String, tone: Int) {
+        statusLabel.text = value
+        statusDot.background = rounded(tone, null, dp(99))
+        statusPill.background = rounded(
+            Color.argb(190, 9, 18, 31),
+            Color.argb(95, tone ushr 16 and 0xff, tone ushr 8 and 0xff, tone and 0xff),
+            dp(30)
+        )
     }
+
+    private fun addStep(parent: LinearLayout, number: String, heading: String, description: String) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(5), 0, dp(8))
+        }
+        val numberView = makeText(number, 12f, Color.rgb(255, 190, 105), true).apply {
+            gravity = Gravity.CENTER
+            background = rounded(Color.argb(45, 255, 184, 106), null, dp(11))
+        }
+        row.addView(numberView, LinearLayout.LayoutParams(dp(36), dp(36)).apply {
+            marginEnd = dp(12)
+        })
+        val words = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        words.addView(makeText(heading, 13f, Color.WHITE, true))
+        words.addView(makeText(description, 11f, Color.rgb(183, 198, 217), false).apply {
+            setPadding(0, dp(3), 0, 0)
+        })
+        row.addView(words, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        parent.addView(row, matchParams())
+    }
+
+    private fun makeCard(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(17), dp(17), dp(17), dp(17))
+        background = rounded(
+            Color.argb(198, 8, 17, 30),
+            Color.argb(70, 220, 232, 248),
+            dp(22)
+        )
+        elevation = dp(3).toFloat()
+    }
+
+    private fun actionButton(label: String, fill: Int, textColor: Int, stroke: Int?): TextView =
+        makeText(label, 14f, textColor, true).apply {
+            gravity = Gravity.CENTER
+            background = rounded(fill, stroke, dp(16))
+            isClickable = true
+            isFocusable = true
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+        }
+
+    private fun tag(label: String): TextView = makeText(
+        label,
+        9f,
+        Color.rgb(255, 211, 166),
+        true
+    ).apply {
+        gravity = Gravity.CENTER
+        letterSpacing = 0.10f
+        setPadding(dp(10), dp(7), dp(10), dp(7))
+        background = rounded(
+            Color.argb(115, 16, 29, 46),
+            Color.argb(95, 255, 193, 133),
+            dp(30)
+        )
+    }
+
+    private fun makeText(value: String, size: Float, color: Int, bold: Boolean): TextView =
+        TextView(this).apply {
+            text = value
+            textSize = size
+            setTextColor(color)
+            includeFontPadding = false
+            if (bold) setTypeface(typeface, Typeface.BOLD)
+        }
+
+    private fun rounded(fill: Int, stroke: Int?, radius: Int): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            setColor(fill)
+            cornerRadius = radius.toFloat()
+            if (stroke != null) setStroke(dp(1), stroke)
+        }
+
+    private fun matchParams() = LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.WRAP_CONTENT
+    )
+
+    private fun wrapParams() = LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.WRAP_CONTENT,
+        ViewGroup.LayoutParams.WRAP_CONTENT
+    )
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     override fun onDestroy() {
-        freshnessHandler.removeCallbacks(freshnessTicker)
         RuntimeDiagnostics.log(this, "app_destroyed")
         floatingIsland?.hide()
         floatingIsland = null
@@ -297,19 +431,4 @@ class MainActivity : Activity() {
         if (::signer.isInitialized) signer.destroy()
         super.onDestroy()
     }
-
-    private fun text(value: String, size: Float, color: Int, bold: Boolean): TextView =
-        TextView(this).apply {
-            text = value
-            textSize = size
-            setTextColor(color)
-            if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
-        }
-
-    private fun matchWidthWrap() = LinearLayout.LayoutParams(
-        ViewGroup.LayoutParams.MATCH_PARENT,
-        ViewGroup.LayoutParams.WRAP_CONTENT
-    )
-
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 }

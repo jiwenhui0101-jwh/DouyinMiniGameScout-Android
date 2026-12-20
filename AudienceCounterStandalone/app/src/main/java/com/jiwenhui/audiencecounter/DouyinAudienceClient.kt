@@ -2,6 +2,7 @@ package com.jiwenhui.audiencecounter
 
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -49,10 +50,13 @@ class DouyinAudienceClient(
 
     @Volatile private var stopped = true
     private var lastInput = ""
-    private var socket: WebSocket? = null
+    @Volatile private var socket: WebSocket? = null
     private var heartbeatTask: Runnable? = null
+    private var watchdogTask: Runnable? = null
     private var reconnectTask: Runnable? = null
     private var reconnectAttempt = 0
+    @Volatile private var lastInboundAtMs = 0L
+    private var connectionOpenedAtMs = 0L
 
     fun start(input: String) {
         val normalized = input.trim()
@@ -103,9 +107,12 @@ class DouyinAudienceClient(
     fun stop() {
         stopped = true
         heartbeatTask?.let(main::removeCallbacks)
+        watchdogTask?.let(main::removeCallbacks)
         reconnectTask?.let(main::removeCallbacks)
         heartbeatTask = null
+        watchdogTask = null
         reconnectTask = null
+        connectionOpenedAtMs = 0L
         socket?.close(1000, "user stopped")
         socket = null
     }
@@ -364,16 +371,19 @@ class DouyinAudienceClient(
 
         socket = wsHttp.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                reconnectAttempt = 0
+                connectionOpenedAtMs = SystemClock.elapsedRealtime()
+                lastInboundAtMs = connectionOpenedAtMs
                 if (stopped) {
                     webSocket.close(1000, "stopped")
                     return
                 }
                 status("WebSocket 已连接，等待在线人数统计消息…")
                 startHeartbeat(webSocket)
+                startWatchdog(webSocket)
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                lastInboundAtMs = SystemClock.elapsedRealtime()
                 try {
                     val decoded = ProtoWire.decodePushFrame(bytes.toByteArray()) ?: return
                     if (decoded.needAck) {
@@ -390,13 +400,19 @@ class DouyinAudienceClient(
                 }
             }
 
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                lastInboundAtMs = SystemClock.elapsedRealtime()
+            }
+
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 if (socket !== webSocket) return
+                socket = null
                 if (!stopped) scheduleReconnect("连接已关闭（$code / $reason）")
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 if (socket !== webSocket) return
+                socket = null
                 if (!stopped) scheduleReconnect("连接失败：${t.message ?: "未知错误"}；HTTP=${response?.code ?: "无响应码"}")
             }
         })
@@ -407,7 +423,13 @@ class DouyinAudienceClient(
         val task = object : Runnable {
             override fun run() {
                 if (stopped || socket !== webSocket) return
-                webSocket.send(ByteString.of(*ProtoWire.heartbeatFrame()))
+                val sent = webSocket.send(ByteString.of(*ProtoWire.heartbeatFrame()))
+                if (!sent) {
+                    socket = null
+                    webSocket.cancel()
+                    scheduleReconnect("应用层心跳发送失败")
+                    return
+                }
                 main.postDelayed(this, 5_000L)
             }
         }
@@ -415,8 +437,33 @@ class DouyinAudienceClient(
         main.post(task)
     }
 
+    private fun startWatchdog(webSocket: WebSocket) {
+        watchdogTask?.let(main::removeCallbacks)
+        lastInboundAtMs = SystemClock.elapsedRealtime()
+        val task = object : Runnable {
+            override fun run() {
+                if (stopped || socket !== webSocket) return
+                val silentFor = SystemClock.elapsedRealtime() - lastInboundAtMs
+                if (silentFor >= 90_000L) {
+                    socket = null
+                    webSocket.cancel()
+                    scheduleReconnect("服务端数据通道超过 90 秒没有收到数据，正在恢复连接")
+                    return
+                }
+                main.postDelayed(this, 15_000L)
+            }
+        }
+        watchdogTask = task
+        main.postDelayed(task, 15_000L)
+    }
+
     private fun scheduleReconnect(message: String) {
         if (stopped || reconnectTask != null) return
+        val now = SystemClock.elapsedRealtime()
+        if (connectionOpenedAtMs > 0L && now - connectionOpenedAtMs >= 120_000L) {
+            reconnectAttempt = 0
+        }
+        connectionOpenedAtMs = 0L
         reconnectAttempt = (reconnectAttempt + 1).coerceAtMost(5)
         val delaySeconds = minOf(30L, 3L shl (reconnectAttempt - 1))
         status("$message；${delaySeconds} 秒后第 ${reconnectAttempt} 次重连")
