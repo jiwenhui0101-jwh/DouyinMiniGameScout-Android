@@ -38,7 +38,7 @@ class MainActivity : Activity() {
         window.navigationBarColor = Color.rgb(8, 13, 23)
 
         val root = FrameLayout(this)
-        val background = ImageView(this).apply {
+        val backgroundImage = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
             contentDescription = null
             try {
@@ -49,7 +49,7 @@ class MainActivity : Activity() {
                 setBackgroundColor(Color.rgb(8, 13, 23))
             }
         }
-        root.addView(background, FrameLayout.LayoutParams(
+        root.addView(backgroundImage, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT
         ))
@@ -79,7 +79,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(22), dp(24), dp(22), dp(28))
         }
-        scroll.addView(page, ScrollView.LayoutParams(
+        scroll.addView(page, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
         ))
