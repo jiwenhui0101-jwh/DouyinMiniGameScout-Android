@@ -30,6 +30,7 @@ class FloatingIsland(private val context: Context) {
 
     private var root: LinearLayout? = null
     private var countView: TextView? = null
+    private var dotView: TextView? = null
     private var latestCount = "—"
 
     fun show(count: String): Boolean {
@@ -69,6 +70,7 @@ class FloatingIsland(private val context: Context) {
             setTypeface(typeface, android.graphics.Typeface.BOLD)
         }
         countView = number
+        dotView = dot
         container.addView(dot)
         container.addView(label)
         container.addView(number)
@@ -80,6 +82,7 @@ class FloatingIsland(private val context: Context) {
         } catch (_: Exception) {
             root = null
             countView = null
+            dotView = null
             false
         }
     }
@@ -87,6 +90,12 @@ class FloatingIsland(private val context: Context) {
     fun updateCount(count: String) {
         latestCount = count
         countView?.text = count
+    }
+
+    fun setStale(stale: Boolean) {
+        dotView?.setTextColor(
+            if (stale) Color.rgb(255, 174, 72) else Color.rgb(56, 220, 150)
+        )
     }
 
     fun hide() {
@@ -98,6 +107,7 @@ class FloatingIsland(private val context: Context) {
         } finally {
             root = null
             countView = null
+            dotView = null
         }
     }
 
