@@ -100,7 +100,7 @@ object DiagnosticLog {
 
     private fun appVersion(context: Context): String = runCatching {
         val info = context.packageManager.getPackageInfo(context.packageName, 0)
-        "\${info.versionName} (\${info.longVersionCode})"
+        "\${info.versionName} (\${info.versionCode})"
     }.getOrDefault("unknown")
 
     private fun safe(value: String): String =
@@ -122,15 +122,15 @@ object DiagnosticLog {
         var result = safe(value)
         result = result.replace(
             Regex("""(?i)(ttwid|msToken|X-Bogus|signature|webid|device_id)=([^&;\s,"']+)"""),
-            "\\$1=<redacted>"
+            "$1=<redacted>"
         )
         result = result.replace(
             Regex("""(?i)(Cookie|Set-Cookie):\s*[^;\r\n]+(?:;[^\r\n]*)?"""),
-            "\\$1: <redacted>"
+            "$1: <redacted>"
         )
         result = result.replace(
             Regex("""(?i)(https?://[^?\s]+)\?[^\s]+"""),
-            "\\$1?<query-redacted>"
+            "$1?<query-redacted>"
         )
         return result.take(1800)
     }
