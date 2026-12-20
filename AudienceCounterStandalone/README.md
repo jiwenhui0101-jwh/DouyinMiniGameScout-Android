@@ -1,11 +1,11 @@
 # 抖音在线人数测试（无 Root）
 
-当前版本：0.3.0-live-diagnostics。新增运行诊断日志导出、在线人数更新时间/过期提示，以及 3/6/12/24/30 秒指数退避重连。
+当前版本：0.3.1-app-share-reflow。新增运行诊断日志导出、在线人数更新时间/过期提示，以及 3/6/12/24/30 秒指数退避重连。
 
 独立 Android 测试 APK：解析直播间分享文案/链接，连接 Webcast 数据流，并显示房间在线人数候选值。
 
 ## 功能
-- 支持分享文案、直播间 URL、短链接或数字 live ID。
+- 支持分享文案、直播间 URL、短链接或数字 live ID。\n- 兼容抖音 App 短链跳转到 webcast.amemv.com/douyin/webcast/reflow/{room_id} 的格式，可直接使用内部 room_id 建立连接。
 - 使用 WebcastRoomUserSeqMessage 的 total 作为首选；缺失时回退 totalUser。
 - 不使用 WebcastRoomStatsMessage.displayValue 或热度字段冒充真人在线人数。
 - 可开启独立可拖动悬浮灵动岛；首次使用需授权“显示在其他应用上层”。
