@@ -267,12 +267,8 @@ class FloatingCounterService : Service() {
         }
 
         fun update(context: Context, count: String, title: String) {
-            val current = instance
-            if (current != null) {
-                current.main.post { current.updateData(count, title) }
-            } else if (Settings.canDrawOverlays(context)) {
-                start(context, count, title)
-            }
+            val current = instance ?: return
+            current.main.post { current.updateData(count, title) }
         }
 
         fun stop(context: Context) {
