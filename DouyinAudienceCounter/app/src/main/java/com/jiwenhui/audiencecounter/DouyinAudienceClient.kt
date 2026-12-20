@@ -258,11 +258,18 @@ class DouyinAudienceClient(
             .get()
             .build()
         val ttwid = http.newCall(homeRequest).execute().use { response ->
-            response.headers.values("Set-Cookie")
-                .firstNotNullOfOrNull { cookie ->
-                    Regex("""(?:^|;\s*)ttwid=([^;]+)""").find(cookie)?.groupValues?.getOrNull(1)
-                }
+            val setCookies = response.headers.values("Set-Cookie")
+            DiagnosticLog.info(
+                signer.context,
+                "COOKIE_BOOTSTRAP",
+                "home_http=" + response.code + "; set_cookie_headers=" + setCookies.size +
+                    "; ttwid_present=" + setCookies.any { it.contains("ttwid=") }
+            )
+            setCookies.firstNotNullOfOrNull { cookie ->
+                Regex("""(?:^|;\s*)ttwid=([^;]+)""").find(cookie)?.groupValues?.getOrNull(1)
+            }
         } ?: throw IllegalStateException("无法取得临时 ttwid，抖音可能已调整网页访问验证。")
+        DiagnosticLog.info(signer.context, "COOKIE_BOOTSTRAP", "ttwid cookie acquired; chars=" + ttwid.length)
 
         val pageCookie = "ttwid=$ttwid; msToken=${randomToken(32)}; __ac_nonce=0123407cc00a9e438deb4"
         val pageRequest = Request.Builder()
@@ -273,7 +280,16 @@ class DouyinAudienceClient(
             .build()
         val pageResponse = http.newCall(pageRequest).execute()
         val resolvedPageUrl = pageResponse.request.url.toString()
-        pageResponse.close()
+        val pageCode = pageResponse.code
+        val pageType = pageResponse.header("Content-Type").orEmpty()
+        val pageBody = try { pageResponse.body?.string().orEmpty() } finally { pageResponse.close() }
+        DiagnosticLog.info(
+            signer.context,
+            "LIVE_PAGE",
+            "http=" + pageCode + "; final_url=" + resolvedPageUrl + "; content_type=" + pageType +
+                "; body_chars=" + pageBody.length + "; has_room_marker=" + pageBody.contains("roomId", true) +
+                "; has_live_state=" + pageBody.contains("LIVE", true)
+        )
         val finalLiveId = LiveShareParser.extractLiveId(resolvedPageUrl) ?: liveId
 
         val enterUrl = HttpUrl.Builder()
@@ -307,15 +323,32 @@ class DouyinAudienceClient(
             .build()
 
         val jsonText = http.newCall(enterRequest).execute().use { response ->
-            if (!response.isSuccessful) throw IllegalStateException("直播间信息请求失败：HTTP ${response.code}")
-            response.body?.string() ?: throw IllegalStateException("抖音没有返回直播间信息。")
+            val responseBody = response.body?.string().orEmpty()
+            DiagnosticLog.info(
+                signer.context,
+                "ROOM_ENTER",
+                "http=" + response.code + "; content_type=" + response.header("Content-Type") +
+                    "; body_chars=" + responseBody.length + "; success=" + response.isSuccessful
+            )
+            if (!response.isSuccessful) {
+                DiagnosticLog.warn(signer.context, "ROOM_ENTER", "body_preview=" + responseBody.take(500))
+                throw IllegalStateException("直播间信息请求失败：HTTP ${response.code}")
+            }
+            responseBody.ifBlank { throw IllegalStateException("抖音没有返回直播间信息。") }
         }
         val root = JsonParser.parseString(jsonText).asJsonObject
+        DiagnosticLog.info(
+            signer.context,
+            "ROOM_ENTER_JSON",
+            "root_keys=" + root.keySet().joinToString(",") + "; status_code=" + root.get("status_code")
+        )
         val data = root.getAsJsonObject("data") ?: throw IllegalStateException("返回数据中没有 data 字段。")
+        DiagnosticLog.info(signer.context, "ROOM_ENTER_JSON", "data_keys=" + data.keySet().joinToString(","))
         val roomId = data.get("enter_room_id")?.asString
             ?.takeIf { it.isNotBlank() && it != "0" }
             ?: data.getAsJsonArray("data")?.firstOrNull()?.asJsonObject?.get("id_str")?.asString
             ?: throw IllegalStateException("无法从分享链接解析直播 room_id。")
+        DiagnosticLog.info(signer.context, "ROOM_ENTER_JSON", "room_id parsed=" + roomId)
         val firstRoom = data.getAsJsonArray("data")?.firstOrNull()?.asJsonObject
         val title = firstRoom?.get("title")?.asString?.takeIf { it.isNotBlank() } ?: "抖音直播间"
         val userUniqueId = (7_300_000_000_000_000_000L + Random.nextLong(0L, 100_000_000_000_000L)).toString()
