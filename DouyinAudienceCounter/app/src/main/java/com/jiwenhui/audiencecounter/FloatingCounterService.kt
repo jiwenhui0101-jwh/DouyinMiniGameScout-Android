@@ -58,7 +58,10 @@ class FloatingCounterService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         intent?.getStringExtra(EXTRA_TITLE)?.let { title = it }
-        intent?.getStringExtra(EXTRA_COUNT)?.let { count = it }
+        intent?.getStringExtra(EXTRA_COUNT)?.let {
+            count = it
+            if (it != "—") lastUpdateAt = System.currentTimeMillis()
+        }
         render()
         return START_STICKY
     }
