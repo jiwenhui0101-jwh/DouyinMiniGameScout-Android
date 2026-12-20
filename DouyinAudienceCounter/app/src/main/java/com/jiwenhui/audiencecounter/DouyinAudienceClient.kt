@@ -163,7 +163,7 @@ class DouyinAudienceClient(
                 }
         } ?: throw IllegalStateException("无法取得临时 ttwid，抖音可能已调整网页访问验证。")
 
-        val pageCookie = "ttwid=$ttwid; msToken=${randomToken()}; __ac_nonce=0123407cc00a9e438deb4"
+        val pageCookie = "ttwid=$ttwid; msToken=${randomToken(32)}; __ac_nonce=0123407cc00a9e438deb4"
         val pageRequest = Request.Builder()
             .url("https://live.douyin.com/$liveId")
             .header("User-Agent", USER_AGENT)
