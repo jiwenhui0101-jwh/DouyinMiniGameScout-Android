@@ -4,6 +4,9 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import android.graphics.Color
 import android.os.Bundle
 import android.view.Gravity
@@ -23,6 +26,10 @@ class MainActivity : Activity() {
     private lateinit var details: TextView
     private lateinit var signer: SignWebView
     private lateinit var client: DouyinAudienceClient
+    private lateinit var islandButton: Button
+    private var latestCount = "—"
+    private var currentRoomTitle = "抖音直播"
+    private var pendingOverlayPermission = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -73,6 +80,13 @@ class MainActivity : Activity() {
         })
         buttons.addView(stopButton, LinearLayout.LayoutParams(0, dp(50), 1f))
         content.addView(buttons)
+
+        islandButton = Button(this).apply {
+            text = "开启独立悬浮灵动岛（可拖动）"
+        }
+        content.addView(islandButton, matchWidthWrap().apply {
+            bottomMargin = dp(14)
+        })
 
         status = text("状态：等待输入直播间", 14f, Color.rgb(45, 57, 72), false)
         status.setPadding(0, 0, 0, dp(12))
@@ -132,13 +146,17 @@ class MainActivity : Activity() {
             }
 
             override fun onRoom(title: String, liveId: String, roomId: String) {
+                currentRoomTitle = title
                 roomInfo.text = "直播间：$title\nweb_rid：$liveId\nroom_id：$roomId"
+                FloatingCounterService.update(applicationContext, latestCount, currentRoomTitle)
             }
 
             override fun onCount(countText: String, method: String, detailsText: String) {
+                latestCount = countText
                 count.text = countText
-                details.text = "消息类型：$method\n$detailsText\n\n提示：当前显示的是协议原始统计字段，尚未通过与 DouX 同屏对照确认口径。"
-                status.text = "状态：正在接收直播统计消息"
+                details.text = "实时数据源：$method\n$detailsText\n\n人数取自在线用户序列消息；每次收到抖音推送都会刷新。"
+                status.text = "状态：正在实时接收在线人数"
+                FloatingCounterService.update(applicationContext, countText, currentRoomTitle)
             }
 
             override fun onError(message: String) {
@@ -147,13 +165,25 @@ class MainActivity : Activity() {
         })
 
         startButton.setOnClickListener {
+            latestCount = "—"
             count.text = "—"
-            details.text = "正在建立数据链路…"
+            details.text = "正在解析分享链接并建立实时数据链路…"
             client.start(input.text.toString())
+            ensureOverlayPermission()
         }
         stopButton.setOnClickListener {
             client.stop()
+            FloatingCounterService.stop(this)
+            islandButton.text = "开启独立悬浮灵动岛（可拖动）"
             status.text = "状态：已停止"
+        }
+        islandButton.setOnClickListener {
+            if (FloatingCounterService.isRunning()) {
+                FloatingCounterService.stop(this)
+                islandButton.text = "开启独立悬浮灵动岛（可拖动）"
+            } else {
+                ensureOverlayPermission()
+            }
         }
     }
 
@@ -161,6 +191,50 @@ class MainActivity : Activity() {
         if (::client.isInitialized) client.destroy()
         if (::signer.isInitialized) signer.destroy()
         super.onDestroy()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (pendingOverlayPermission) {
+            pendingOverlayPermission = false
+            if (Settings.canDrawOverlays(this)) {
+                startFloatingOverlay()
+            } else {
+                status.text = "状态：尚未授予悬浮窗权限；在线人数连接仍可继续"
+            }
+        }
+        if (::islandButton.isInitialized) {
+            islandButton.text = if (FloatingCounterService.isRunning())
+                "关闭独立悬浮灵动岛"
+            else
+                "开启独立悬浮灵动岛（可拖动）"
+        }
+    }
+
+    private fun ensureOverlayPermission() {
+        if (Settings.canDrawOverlays(this)) {
+            startFloatingOverlay()
+            return
+        }
+        pendingOverlayPermission = true
+        status.text = "状态：请在系统设置中允许本应用显示在其他应用上层"
+        try {
+            startActivity(
+                Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:$packageName")
+                )
+            )
+        } catch (_: Exception) {
+            status.text = "状态：请到系统设置为本应用开启悬浮窗权限"
+        }
+    }
+
+    private fun startFloatingOverlay() {
+        if (!Settings.canDrawOverlays(this)) return
+        FloatingCounterService.start(this, latestCount, currentRoomTitle)
+        islandButton.text = "关闭独立悬浮灵动岛"
+        status.text = "状态：独立悬浮灵动岛已开启，可拖动位置"
     }
 
     private fun text(value: String, size: Float, color: Int, bold: Boolean): TextView =
