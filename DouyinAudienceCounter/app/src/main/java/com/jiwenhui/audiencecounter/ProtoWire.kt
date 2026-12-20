@@ -35,6 +35,20 @@ object ProtoWire {
         val bytes: ByteArray? = null
     )
 
+    /**
+     * Returns only protocol fields documented as current online audience.
+     * totalUser is cumulative unique viewers, not the current room population.
+     */
+    fun onlineViewerCount(sample: AudienceSample): Long? {
+        val value = when {
+            sample.method == "WebcastRoomUserSeqMessage" -> sample.total
+            sample.method == "WebcastRoomStatsMessage" && sample.displayType == 1L ->
+                sample.displayValue ?: sample.total
+            else -> null
+        }
+        return value?.takeIf { it > 0L }
+    }
+
     fun decodePushFrame(frameBytes: ByteArray): DecodedPush? {
         val frame = parseFields(frameBytes)
         val payload = frame.firstOrNull { it.number == 8 && it.wireType == 2 }?.bytes ?: return null
