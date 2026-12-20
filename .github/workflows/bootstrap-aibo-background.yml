@@ -22,7 +22,7 @@ jobs:
 
       - name: Download and verify original image
         env:
-          AIBO_DOWNLOAD_URL: "https://ucb3d6014b0328b2388f070007fd.dl.dropboxusercontent.com/cd/0/get/DOLAZIs60v2AVx1eXm0VPsmyDzA0lU1TEtTPL_6i0SwPoq_hIJe1mTw8Ex2hJdlmb2eCeuts0MrZ3SeTcZBzB15cPDAGKtyajgJpsPZ9wiii4YxIT1EbX4Jqxblh4XF7WbSJC55438G-IpFwEHtFrx-4up46ZpUcSb9_YQBWexE94A/file?c_luid=f4076659"
+          AIBO_DOWNLOAD_URL: "https://uceec2cc2b6fb49c8ed79a606415.dl.dropboxusercontent.com/cd/0/get/DOJjENB__4h96QaXPd2nLFz9TPMWDObGRDUu9e3CuMj-IlK7cPtL3p05bqKQhdhYxuAbP9W3n2mfkMfWIw8znwDOswpv9fDVTmcUIqf23CFB-AaDJXoJMdrL6lEUiV1ds3wwfGdnJz9qJ6Lbu3SNnl8bB6C73CC_kBo2O0F2V_mijg/file?c_luid=f4076659"
         shell: bash
         run: |
           set -euo pipefail
@@ -109,5 +109,5 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -- "AudienceCounterStandalone/app/src/main/assets/爱播.webp" "AudienceCounterStandalone/app/src/main/java/com/jiwenhui/audiencecounter/MainActivity.kt" "AudienceCounterStandalone/app/build.gradle.kts" ".github/workflows/build-audience-counter.yml"
-          git commit -m "Use original Aibo background image in v0.5.2" "Use original Aibo background image in v0.5.2"
+          git commit -m "Use original Aibo background image in v0.5.2"
           git push origin HEAD:ci/audience-counter-public-build
