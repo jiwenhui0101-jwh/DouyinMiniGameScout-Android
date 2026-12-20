@@ -170,8 +170,10 @@ class DouyinAudienceClient(
                 ?: LiveShareParser.findShareUrl(body)
 
             if (!redirectText.isNullOrBlank()) {
-                val resolved = responseUrl.resolve(redirectText)
-                    ?: try { Request.Builder().url(redirectText).build().url } catch (_: Exception) { null }
+                val decodedTarget = LiveShareParser.decodeRepeated(redirectText)
+                LiveShareParser.extractLiveId(decodedTarget)?.let { return it }
+                val resolved = responseUrl.resolve(decodedTarget)
+                    ?: try { Request.Builder().url(decodedTarget).build().url } catch (_: Exception) { null }
                 if (resolved != null) {
                     LiveShareParser.extractLiveId(resolved.toString())?.let { return it }
                     currentUrl = resolved
