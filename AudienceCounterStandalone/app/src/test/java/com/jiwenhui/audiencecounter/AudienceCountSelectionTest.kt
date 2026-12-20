@@ -11,10 +11,10 @@ class AudienceCountSelectionTest {
         assertEquals("581", selectAudienceCount(sample))
     }
 
-    @Test fun fallsBackToTotalUserWhenTotalIsAbsent() {
+    @Test fun neverUsesCumulativeTotalUserAsOnlineCount() {
         val sample = AudienceSample("WebcastRoomUserSeqMessage", null, 642, null,
             "642", null, null, "total=null; totalUser=642")
-        assertEquals("642", selectAudienceCount(sample))
+        assertNull(selectAudienceCount(sample))
     }
 
     @Test fun ignoresRoomStatsDisplayValue() {
