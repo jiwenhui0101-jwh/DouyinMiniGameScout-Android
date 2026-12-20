@@ -100,12 +100,12 @@ class MainActivity : Activity() {
             setPadding(dp(18), dp(16), dp(18), dp(16))
             setBackgroundColor(Color.WHITE)
         }
-        countCard.addView(text("在线人数协议字段（待与 DouX 对照）", 13f, Color.rgb(104, 115, 129), false))
+        countCard.addView(text("实时在线人数（在线用户序列）", 13f, Color.rgb(104, 115, 129), false))
         count = text("—", 52f, Color.rgb(28, 104, 190), true).apply {
             setPadding(0, dp(8), 0, dp(2))
         }
         countCard.addView(count)
-        countCard.addView(text("来源：WebcastRoomUserSeqMessage / WebcastRoomStatsMessage", 11f,
+        countCard.addView(text("数据来源：WebcastRoomUserSeqMessage.total", 11f,
             Color.rgb(130, 140, 153), false))
         val cardParams = matchWidthWrap().apply {
             topMargin = dp(18)
