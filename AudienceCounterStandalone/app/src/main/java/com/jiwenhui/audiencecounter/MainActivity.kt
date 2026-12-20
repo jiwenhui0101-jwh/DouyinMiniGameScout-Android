@@ -198,7 +198,7 @@ class MainActivity : Activity() {
         }
         root.addView(signer, LinearLayout.LayoutParams(dp(1), dp(1)))
         setContentView(root)
-        RuntimeDiagnostics.log(this, "app_started version=0.3.0-live-diagnostics")
+        RuntimeDiagnostics.log(this, "app_started version=0.3.1-app-share-reflow")
         refreshCountFreshness()
         freshnessHandler.post(freshnessTicker)
 
@@ -210,7 +210,11 @@ class MainActivity : Activity() {
 
             override fun onRoom(title: String, liveId: String, roomId: String) {
                 RuntimeDiagnostics.log(this@MainActivity, "room_identified web_rid=$liveId room_id=$roomId")
-                roomInfo.text = "直播间：$title\nweb_rid：$liveId\nroom_id：$roomId"
+                roomInfo.text = if (liveId.isBlank()) {
+                    "直播间：$title\nApp 分享解析 room_id：$roomId"
+                } else {
+                    "直播间：$title\nweb_rid：$liveId\nroom_id：$roomId"
+                }
             }
 
             override fun onCount(countText: String, method: String, detailsText: String) {
