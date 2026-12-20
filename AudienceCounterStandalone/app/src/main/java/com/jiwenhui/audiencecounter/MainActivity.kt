@@ -5,6 +5,8 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.RenderEffect
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -39,14 +41,43 @@ class MainActivity : Activity() {
         window.navigationBarColor = Color.rgb(8, 13, 23)
 
         val root = FrameLayout(this)
-        val backgroundImage = ImageView(this).apply {
+        val backgroundBitmap = try {
+            assets.open("main_background.jpg").use { stream ->
+                BitmapFactory.decodeStream(stream)
+            }
+        } catch (_: Exception) { null }
+
+        // Soft same-image fill occupies the full screen; the original image remains uncropped.
+        val backgroundFill = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
             contentDescription = null
-            try {
-                assets.open("main_background.jpg").use { stream ->
-                    setImageBitmap(BitmapFactory.decodeStream(stream))
+            if (backgroundBitmap != null) {
+                setImageBitmap(backgroundBitmap)
+                alpha = 0.38f
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    setRenderEffect(
+                        RenderEffect.createBlurEffect(
+                            dp(24).toFloat(),
+                            dp(24).toFloat(),
+                            Shader.TileMode.CLAMP
+                        )
+                    )
                 }
-            } catch (_: Exception) {
+            } else {
+                setBackgroundColor(Color.rgb(8, 13, 23))
+            }
+        }
+        root.addView(backgroundFill, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+
+        val backgroundImage = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            contentDescription = null
+            if (backgroundBitmap != null) {
+                setImageBitmap(backgroundBitmap)
+            } else {
                 setBackgroundColor(Color.rgb(8, 13, 23))
             }
         }
@@ -166,7 +197,7 @@ class MainActivity : Activity() {
             setHintTextColor(Color.rgb(150, 165, 186))
             setPadding(dp(14), dp(13), dp(14), dp(13))
             background = rounded(
-                Color.argb(85, 7, 15, 27),
+                Color.argb(62, 7, 15, 27),
                 Color.argb(100, 180, 201, 229),
                 dp(15)
             )
@@ -201,7 +232,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(dp(16), dp(16), dp(16), dp(16))
             background = rounded(
-                Color.argb(78, 7, 14, 25),
+                Color.argb(52, 7, 14, 25),
                 Color.argb(125, 255, 255, 255),
                 dp(18)
             )
@@ -231,7 +262,7 @@ class MainActivity : Activity() {
         root.addView(signer, FrameLayout.LayoutParams(dp(1), dp(1)))
         setContentView(root)
 
-        RuntimeDiagnostics.log(this, "app_started version=0.5.0-api-live-count-clipboard")
+        RuntimeDiagnostics.log(this, "app_started version=0.5.1-fit-blur-background")
         setStatus("已停止", Color.rgb(255, 158, 135))
 
         client = DouyinAudienceClient(signer, object : DouyinAudienceClient.Listener {
@@ -390,7 +421,7 @@ class MainActivity : Activity() {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(17), dp(17), dp(17), dp(17))
         background = rounded(
-            Color.argb(82, 8, 17, 30),
+            Color.argb(54, 8, 17, 30),
             Color.argb(115, 220, 232, 248),
             dp(22)
         )

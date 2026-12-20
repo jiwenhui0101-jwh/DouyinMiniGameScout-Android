@@ -11,8 +11,8 @@ android {
         applicationId = "com.jiwenhui.audiencecounter"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.5.0-api-live-count-clipboard"
+        versionCode = 9
+        versionName = "0.5.1-fit-blur-background"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
